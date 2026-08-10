@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+
+# 数据库缓存 (不入库, 运行时生成)
+*.db
+*.db-wal
+*.db-shm
+data/*.db
+engine2.0/data/*.db
+
+# 图表/日志
+*.png
+*.log
+
+# 备份
+backup/
+backup_baseline/
+archived/
