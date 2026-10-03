@@ -73,12 +73,16 @@ class Market:
                 self.byday.setdefault(t, []).append((s, p, cg, c))
         d.close()
 
-        # 日历裁剪到"有信号"的区间，避免前期空仓污染
-        all_days = [x[0] for x in self.px.get(self.codes_all[0], {}).items()]
-        lo = min(self.byday) if self.byday else None
-        if lo is None:
+        # 日历裁剪到「有信号」的区间 [min(T_day), max(T_day)]。
+        # v1.2: 上界必须取 max(T_day) 而非 raw_cal 末尾 —— 否则会引入
+        # "交易日存在但 predictions 无数据"的空持仓期（实测多出 7 天，污染回测）。
+        if not self.byday:
             raise SystemExit("无信号数据")
-        self.cal = [x for x in cal if x >= lo and (start is None or x >= start) and (end is None or x <= end)]
+        lo, hi = min(self.byday), max(self.byday)
+        self.cal = [x for x in cal
+                    if lo <= x <= hi
+                    and (start is None or x >= start)
+                    and (end is None or x <= end)]
         self.ret_cache = {}
 
     def retvec(self, d0, d1):
@@ -136,12 +140,14 @@ def build_strategies():
     ]
 
 
-def evaluate(m, name, fn, label, offsets, sims, hold, seed=20260101):
+def evaluate(m, name, fn, label, offsets, sims, hold, seed=20260101, days=None):
     rng = np.random.default_rng(seed)
+    # days: 评估所用的日历子集（用于「跨周期分段验证」）；None 表示全样本
+    cal = days if days is not None else m.cal
 
     def periods_for(off):
-        return [(m.cal[i], m.cal[min(i + hold - 1, len(m.cal) - 1)])
-                for i in range(off, len(m.cal) - hold + 1, hold)]
+        return [(cal[i], cal[min(i + hold - 1, len(cal) - 1)])
+                for i in range(off, len(cal) - hold + 1, hold)]
 
     tot, base, pcts = [], [], []
     for off in range(offsets):
@@ -204,6 +210,10 @@ def main():
     ap.add_argument('--hold', type=int, default=10)
     ap.add_argument('--start', default=None)
     ap.add_argument('--end', default=None)
+    ap.add_argument('--split', nargs='?', const='auto', default='auto',
+                    help="跨周期分段验证的分割日期 YYYYMMDD；默认 auto=按交易日中点自动切分")
+    ap.add_argument('--no-split', action='store_true',
+                    help='关闭分段，退化为单段（全样本）模式')
     ap.add_argument('--json', default=None, help='结果另存为 json')
     args = ap.parse_args()
     try:
@@ -211,46 +221,95 @@ def main():
     except Exception:
         pass
 
-    print('=== chip-deep 回测防伪门禁 v1.1 ===')
+    print('=== chip-deep 回测防伪门禁 v1.2 ===')
     print('池=%s | 开工日=%d | 随机对照=%d次 | 持有=%d日 | %s' % (
         args.pool, args.offsets, args.sims, args.hold, time.strftime('%Y-%m-%d %H:%M')))
     t0 = time.time()
     m = Market(args.pool, args.start, args.end)
-    print('评估区间 %s~%s (%d 交易日) | 池 %d 只 | 有信号 %d 天\n' % (
-        m.cal[0], m.cal[-1], len(m.cal), m.n_pool, len(m.byday)))
+
+    # ── 分段（v1.2 默认开启：跨周期两段验证）─────────────────────────
+    # 单一时间区间的结论无法区分「结构性有效」与「特定行情」。默认把样本切成
+    # 两段**独立**验证，只有两段都 PASS 才算通过 —— 这样才能过滤掉只在某段
+    # 行情里成立的不稳定因子（实测: cgs∈[10,15)、仅 accumulate 都因此被证伪）。
+    min_days = args.hold * 3
+    if args.no_split:
+        segments = [('全样本', m.cal)]
+    elif args.split == 'auto':
+        mid = len(m.cal) // 2
+        if mid < min_days or len(m.cal) - mid < min_days:
+            segments = [('全样本(样本过短未分段)', m.cal)]
+        else:
+            segments = [('段1 %s~%s' % (m.cal[0], m.cal[mid - 1]), m.cal[:mid]),
+                        ('段2 %s~%s' % (m.cal[mid], m.cal[-1]), m.cal[mid:])]
+    else:
+        s1 = [d for d in m.cal if d < args.split]
+        s2 = [d for d in m.cal if d >= args.split]
+        if len(s1) < min_days or len(s2) < min_days:
+            segments = [('全样本(切分点两侧过短)', m.cal)]
+        else:
+            segments = [('段1 <%s' % args.split, s1), ('段2 >=%s' % args.split, s2)]
+
+    print('评估区间 %s~%s (%d 交易日) | 池 %d 只 | 分段: %s\n' % (
+        m.cal[0], m.cal[-1], len(m.cal), m.n_pool, ' | '.join(s[0] for s in segments)))
 
     strats = build_strategies()
     todo = [(k, f, l) for k, f, l in strats if (args.strategy is None or k == args.strategy)]
     if not todo:
         raise SystemExit('未知策略: %s' % args.strategy)
-    print('--- 评估 ---')
+
+    print('--- 评估（每段 %d 个开工日 + %d 次随机对照）---' % (args.offsets, args.sims))
     out = []
     for k, f, l in todo:
-        r = evaluate(m, k, f, l, args.offsets, args.sims, args.hold)
-        ok = judge(r)
-        out.append(r)
+        rows = []
+        for seg_label, seg in segments:
+            r = evaluate(m, k, f, l, args.offsets, args.sims, args.hold, days=seg)
+            rows.append((seg_label, r, judge(r, verbose=False)))
+        base_mode = (k == 'all_pool')
+        final_ok = True if base_mode else all(o for _, _, o in rows)
+        cells = ['%s 中位%+.1f%% 基准%+.1f%% 随机%s %s' % (
+            sl.split(' ')[0], rr['med'], rr['bmed'],
+            ('%.0f%%' % rr['pmed']) if rr['pmed'] is not None else 'n/a',
+            'P' if ok else 'F') for sl, rr, ok in rows]
+        print('  %-18s %s%s' % (l, ' | '.join(cells),
+                               '' if base_mode else ('   → **PASS**' if final_ok else '   → FAIL')))
+        out.append(dict(
+            name=k, label=l, base_mode=base_mode, ok=final_ok,
+            seg=[dict(label=sl, ok=ok, med=rr['med'], bmed=rr['bmed'], pmed=rr['pmed'],
+                      win=rr['win'], c1=rr['c1'], c2=rr['c2'], c3=rr['c3'], c4=rr['c4'],
+                      n_periods=len(rr['tot']))
+                 for sl, rr, ok in rows]))
 
-    npass = sum(1 for r in out if r['ok'])
-    print('\n--- 判定汇总（PASS %d / %d）---' % (npass, len(out)))
+    npass = sum(1 for r in out if r['ok'] and not r['base_mode'])
+    nstrat = sum(1 for r in out if not r['base_mode'])
+    print('\n--- 判定汇总（%s: PASS %d / %d）---' % (
+        '跨周期双段' if len(segments) > 1 else '单段', npass, nstrat))
     for r in out:
         if r['base_mode']:
             continue
         if r['ok']:
-            print('    PASS %-18s 中位%+.2f%% vs 基准%+.2f%% | 随机对照%.1f%%' % (
-                r['label'], r['med'], r['bmed'], r['pmed']))
+            print('    PASS %-18s %s' % (r['label'], ' | '.join(
+                '%s 随机%.0f%%' % (s['label'].split(' ')[0], s['pmed'] or 0) for s in r['seg'])))
         else:
-            f = []
-            if not r['c1']: f.append('中位不及基准')
-            if not r['c2']: f.append('胜率%.0f%%<70%%' % r['win'])
-            if not r['c3']: f.append('随机对照%s<90%%' % (('%.1f%%' % r['pmed']) if r['pmed'] is not None else 'n/a'))
-            if not r['c4']: f.append('尾部更差')
-            print('    FAIL %-18s %s' % (r['label'], ', '.join(f)))
+            fails = []
+            for s in r['seg']:
+                if s['ok']:
+                    continue
+                why = []
+                if not s['c1']:
+                    why.append('中位不及基准')
+                if not s['c2']:
+                    why.append('胜率%.0f%%' % s['win'])
+                if not s['c3']:
+                    why.append('随机%s<90%%' % (('%.0f%%' % s['pmed']) if s['pmed'] is not None else 'n/a'))
+                if not s['c4']:
+                    why.append('尾部更差')
+                fails.append('%s(%s)' % (s['label'].split(' ')[0], ','.join(why)))
+            print('    FAIL %-18s %s' % (r['label'], ' ; '.join(fails)))
     if args.json:
         import json
-        json.dump([{k: v for k, v in r.items() if k != 'tot'} | {'tot': r['tot']} for r in out],
-                  open(args.json, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+        json.dump(out, open(args.json, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
         print('  已存 %s' % args.json)
-    print('\n耗时 %.1fs | 退出码 %d' % (time.time() - t0, 0 if npass else 2))
+    print('\n耗时 %.1fs | 退出码 %d (0=有 PASS, 2=全 FAIL)' % (time.time() - t0, 0 if npass else 2))
     return 0 if npass else 2
 
 
