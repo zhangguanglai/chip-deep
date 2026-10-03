@@ -11,7 +11,7 @@ def draw_chart(ts_code, days=10):
     try:
         bdf = pro.stock_basic(ts_code=ts_code, fields="name")
         name = bdf.iloc[0]["name"] if len(bdf) > 0 else ts_code
-    except:
+    except Exception:
         name = ts_code
     cal = pro.trade_cal(exchange="SSE", start_date="20260101", end_date=datetime.date.today().strftime("%Y%m%d"))
     all_td = sorted(cal[cal["is_open"] == 1]["cal_date"].tolist())
@@ -57,7 +57,7 @@ def draw_chart(ts_code, days=10):
             if reg < 0: regime_str = "熊市 " + format(reg, ".2f") + "%"
             elif reg > 0: regime_str = "牛市 " + format(reg, ".2f") + "%"
             else: regime_str = "中性 0.00%"
-    except:
+    except Exception:
         pass
 
     fig = plt.figure(figsize=(18, 10), facecolor="#f0f0f0")

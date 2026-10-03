@@ -77,7 +77,12 @@ class TestPackageExports(unittest.TestCase):
 
 
 class TestNoBareExcept(unittest.TestCase):
-    """P0-B: 核心路径禁止裸 except（裸 except 会吞掉 KeyboardInterrupt / SystemExit）。"""
+    """P0-B: 全项目禁止裸 except。
+
+    裸 except 会捕获 BaseException（含 KeyboardInterrupt / SystemExit），
+    导致 Ctrl+C 无法中断、进程无法正常退出。
+    核心路径（CORE_PATH）必须严格为 0；本测试覆盖**所有源文件**（排除 LEGACY/tests）。
+    """
 
     def test_core_path_has_no_bare_except(self):
         offenders = []
@@ -89,6 +94,20 @@ class TestNoBareExcept(unittest.TestCase):
                 if isinstance(n, ast.ExceptHandler) and n.type is None:
                     offenders.append("%s:%d" % (f, n.lineno))
         self.assertEqual(offenders, [], "核心路径仍有裸 except: %s" % offenders)
+
+    def test_no_bare_except_anywhere(self):
+        offenders = []
+        for dirpath, dirnames, filenames in os.walk(ROOT):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+            for fn in filenames:
+                if not fn.endswith(".py"):
+                    continue
+                p = os.path.join(dirpath, fn)
+                rel = os.path.relpath(p, ROOT).replace(os.sep, "/")
+                for n in ast.walk(_tree(p)):
+                    if isinstance(n, ast.ExceptHandler) and n.type is None:
+                        offenders.append("%s:%d" % (rel, n.lineno))
+        self.assertEqual(offenders, [], "全项目仍有裸 except: %s" % offenders)
 
 
 class TestNoSilentErrorDrop(unittest.TestCase):
@@ -172,6 +191,33 @@ class TestStaticIntegrity(unittest.TestCase):
         self.assertIsNotNone(m, "schema/predictions.sql 未找到 CREATE TABLE predictions")
         cols = [ln for ln in m.group(1).split("\n") if ln.strip() and not ln.strip().startswith("--")]
         self.assertEqual(len(cols), 52, "predictions 列数应为 52，实际 %d" % len(cols))
+
+
+class TestNoRelativeDataPaths(unittest.TestCase):
+    """禁止用相对路径访问 data/。
+
+    相对路径依赖 cwd：从非 engine2.0 目录运行时，`sqlite3.connect('data/xxx.db')`
+    会静默失败（曾使 turnover_today 静默变 0，被裸 except 掩盖）。
+    必须使用 os.path.join(os.path.dirname(__file__), 'data', ...)。
+    """
+
+    def test_no_relative_data_path_literal(self):
+        bad = []
+        for dirpath, dirnames, filenames in os.walk(ROOT):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+            for fn in filenames:
+                if not fn.endswith(".py"):
+                    continue
+                p = os.path.join(dirpath, fn)
+                rel = os.path.relpath(p, ROOT).replace(os.sep, "/")
+                with open(p, encoding="utf-8") as fh:
+                    for i, line in enumerate(fh, 1):
+                        s = line.strip()
+                        if s.startswith("#") or "os.path.join" in line:
+                            continue
+                        if re.search(r"""['"]data/""", line):
+                            bad.append("%s:%d: %s" % (rel, i, s[:70]))
+        self.assertEqual(bad, [], "存在相对路径 data/ 字面量:\n  " + "\n  ".join(bad))
 
 
 if __name__ == "__main__":

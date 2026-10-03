@@ -23,7 +23,7 @@ def chip_chart(ts_code, name=None, days=10):
         try:
             bdf = pro.stock_basic(ts_code=ts_code, fields='name')
             name = bdf.iloc[0]['name'] if len(bdf) > 0 else ts_code
-        except:
+        except Exception:
             name = ts_code
     
     # Get trade dates
@@ -42,7 +42,7 @@ def chip_chart(ts_code, name=None, days=10):
                 tdays.insert(0, td)
                 if len(tdays) >= days:
                     break
-        except:
+        except Exception:
             continue
     tdays = tdays[-days:]
     

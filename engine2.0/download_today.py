@@ -19,7 +19,7 @@ def download_daily(pool_name="tech", target_date=None):
     else:
         from configs.medical import CODES
     
-    raw = sqlite3.connect('data/raw_data.db')
+    raw = sqlite3.connect(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'raw_data.db'))
     
     # Check existing
     existing = raw.execute('SELECT COUNT(DISTINCT ts_code) FROM raw_daily WHERE trade_date=?', (target_date,)).fetchone()[0]
@@ -70,7 +70,7 @@ def download_daily(pool_name="tech", target_date=None):
                     raw.execute('INSERT OR IGNORE INTO raw_perf VALUES(?,?,?,?)',
                                (r['ts_code'], r['trade_date'], float(r['weight_avg']), float(r['winner_rate'])))
                     ok2 += 1
-            except: pass
+            except Exception: pass
             time.sleep(0.15)
             if ok2 % 30 == 0: raw.commit()
         raw.commit()

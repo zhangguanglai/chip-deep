@@ -81,6 +81,58 @@ def auto_detect_today():
 
 
 # ======== ANALYZE FUNCTION (core logic, returns dict) ========
+def base_stars(pool_id, pattern, mr, cgs, wr, wr_delta_3d, cgs_strong=10):
+    """星级基础分 —— 池差异化规则（从 analyze() 提取，v2.9）
+
+    提取目的：让策略核心规则**可独立单元测试**（见 tests/test_star_rules.py）。
+    规则与提取前逐字等价（由 tests/golden_baseline.json 端到端守住）。
+
+    参数
+    ----
+    pool_id     : 'tech' | 'medical'
+    pattern     : D1_pattern（accumulate / drive_up / wash / distribute / none / swap）
+    mr          : 池级市场环境 regime（池均 T-5 收益，<0 为弱势）
+    cgs         : 筹码集中度变化率（%）
+    wr          : 获利盘比例（0-100）
+    wr_delta_3d : 3 日获利盘变化
+    cgs_strong  : cgs 强度阈值（仅科技池使用）
+    """
+    if pool_id == "medical":
+        # Medical pool v2.7: 4-tier monotonic (85d/17.7k rec)
+        # 4★: 65.8% | 3★: 59.1% | 2★: 53.9% | 1★: 28.7%
+        # 注: 医疗池分支**不使用** cgs_strong
+        if pattern == 'accumulate' and mr < 0 and wr >= 40 and wr < 80:
+            return 4
+        if pattern in ('accumulate', 'drive_up', 'wash') and mr < 0 and wr_delta_3d > 0:
+            return 3
+        if pattern in ('accumulate', 'drive_up', 'wash') and mr < 0:
+            return 2
+        if pattern in ('accumulate', 'drive_up', 'wash') and mr >= 0:
+            return 1
+        if pattern == 'distribute':
+            return 1
+        return 0
+    # Tech pool star rating v2.5: pattern + market, cgs only in star (not pattern)
+    if pattern == 'drive_up' and mr < 0:
+        return 5
+    if pattern == 'accumulate' and mr < 0 and cgs >= cgs_strong:
+        return 4
+    if pattern == 'accumulate' and mr < 0:
+        return 3
+    if pattern == 'wash' and mr < 0:
+        return 2
+    # Bull market: same patterns, downgrade one tier
+    if pattern == "accumulate" and mr >= 0 and cgs >= cgs_strong:
+        return 4  # Bull acc=56.2% => deserve 4★
+    if pattern == "drive_up" and mr >= 0:
+        return 3
+    if pattern == "accumulate" and mr >= 0:
+        return 2
+    if pattern in ("drive_up", "accumulate", "wash", "distribute"):
+        return 1
+    return 0
+
+
 def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_regime=None, _cgs_strong=10, _pool_id="tech"):
     import datetime
     if d_today_str:
@@ -479,7 +531,8 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     _turnover_chg = 0.0
     if len(td) >= 5:
         try:
-            _trdb = __import__('sqlite3').connect('data/raw_data.db')
+            _trdb = __import__('sqlite3').connect(
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'raw_data.db'))
             _qd = ','.join(['?']*5)
             _tr = [r[0] for r in _trdb.execute('SELECT turnover_rate FROM raw_turnover WHERE ts_code=? AND trade_date IN (' + _qd + ')', [ts_code] + td[-5:]).fetchall() if r[0] is not None]
             if len(_tr) >= 3: _turnover_5d = sum(_tr) / len(_tr)
@@ -523,42 +576,8 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     
 
     
-    # Star rating: pool-specific logic
-    if _pool_id == "medical":
-        # Medical pool v2.7: 4-tier monotonic (85d/17.7k rec)
-        # 4★: 65.8% | 3★: 59.1% | 2★: 53.9% | 1★: 28.7%
-        if D1_pattern == 'accumulate' and _mr < 0 and wr_now >= 40 and wr_now < 80:
-            base_star = 4
-        elif D1_pattern in ('accumulate','drive_up','wash') and _mr < 0 and wr_delta_3d > 0:
-            base_star = 3
-        elif D1_pattern in ('accumulate','drive_up','wash') and _mr < 0:
-            base_star = 2
-        elif D1_pattern in ('accumulate','drive_up','wash') and _mr >= 0:
-            base_star = 1
-        elif D1_pattern in ('distribute',):
-            base_star = 1
-        else:
-            base_star = 0
-    # Tech pool star rating v2.5: pattern + market, cgs only in star (not pattern)
-    elif D1_pattern == 'drive_up' and _mr < 0:
-        base_star = 5
-    elif D1_pattern == 'accumulate' and _mr < 0 and cgs >= _cgs_strong:
-        base_star = 4
-    elif D1_pattern == 'accumulate' and _mr < 0:
-        base_star = 3
-    elif D1_pattern == 'wash' and _mr < 0:
-        base_star = 2
-    # Bull market: same patterns, downgrade one tier
-    elif D1_pattern == "accumulate" and _mr >= 0 and cgs >= _cgs_strong:
-        base_star = 4  # Bull acc=56.2% => deserve 4★
-    elif D1_pattern == "drive_up" and _mr >= 0:
-        base_star = 3
-    elif D1_pattern == "accumulate" and _mr >= 0:
-        base_star = 2
-    elif D1_pattern in ("drive_up", "accumulate", "wash", "distribute"):
-        base_star = 1
-    else:
-        base_star = 0
+    # Star rating: pool-specific logic（规则实现见模块级 base_stars()）
+    base_star = base_stars(_pool_id, D1_pattern, _mr, cgs, wr_now, wr_delta_3d, _cgs_strong)
 
     # ======== 波段结构 (10日窗口) ========
     # ======== 波段结构 (10日窗口) ========

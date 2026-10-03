@@ -64,7 +64,7 @@ def update_raw_data(ts_code):
     for d in range(DAYS_HISTORY):
         td = (datetime.date.today() - datetime.timedelta(days=d)).strftime('%Y%m%d')
         try: p.cyq_chips(ts_code=ts_code, trade_date=td)
-        except: pass
+        except Exception: pass
     print(f'    done in {time.time()-t0:.0f}s')
     
     return True

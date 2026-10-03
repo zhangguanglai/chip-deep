@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 from core import analyze_one
+from db_writer import insert_signal, delete_day
 from market_momentum import _market_momentum
 
 def load_pool(name):
@@ -54,7 +55,7 @@ def scan_pool(pool_name, target_date=None, do_report=False):
     
     # Ensure DB exists
     db = sqlite3.connect(cfg.DB)
-    db.execute("DELETE FROM predictions WHERE T_day=?", (target_date,))
+    delete_day(db, target_date)
     db.commit()
     
     ok = 0; t0 = time.time(); results = []
@@ -68,10 +69,7 @@ def scan_pool(pool_name, target_date=None, do_report=False):
                 continue
             if r.get('stars', 0) <= 0: continue
             results.append(r)
-            es = 0
-            fresh = 1 if r.get('fresh_5') else 0
-            db.execute('''INSERT INTO predictions(run_id,ts_code,T_day,price_T,D1,D1_dir,D1_5d,D1_1d,D7_label,wr,cgs,os,vol_ratio,stars,grade,grade_note,D1_pattern,D1_label,D1_intensity,D1_confidence,weight_avg,cgs_short,wr_delta_3d,created_at,regime_5d,d1_p_slope,d1_w_wide,d1_cgs_chip,fresh_5,D1_5d_pattern,cgs_tier,os_tag,turnover_today,turnover_5d,turnover_chg,boost_tag,struct_short,cap_short) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-              (f'{code}_{target_date}',code,target_date,r.get('price',0),r.get('D1',0),r.get('D1_dir',''),r.get('D1_5d',0),r.get('D1_1d',0),r.get('D7_label',''),r.get('wr',0),r.get('cgs',0)or 0,r.get('os',0),r.get('vol_ratio',0),r.get('stars',0),r.get('grade','')or pool_name,r.get('grade_note','')or '',r.get('D1_pattern',''),r.get('D1_label',''),r.get('D1_intensity',0),r.get('D1_confidence',''),r.get('weight_avg',0)or 0,r.get('cgs_short',0)or 0,r.get('wr_delta_3d',0)or 0,time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),reg,r.get('d1_p_slope',0)or 0,r.get('d1_w_wide',0)or 0,r.get('d1_cgs_chip',0)or 0,1 if r.get('fresh_5')else 0,r.get('D1_5d_pattern','')or '',r.get('cgs_tier','')or '',r.get('os_tag','')or '',r.get('turnover_today',0)or 0,r.get('turnover_5d',0)or 0,r.get('turnover_chg',0)or 0,r.get('boost_tag')or '',r.get('struct_short','')or '',r.get('cap_short',0)or 0))
+            insert_signal(db, code, target_date, r, reg, pool_name)
             ok += 1
         except Exception as e:
             errors.append((code, '%s: %s' % (type(e).__name__, str(e)[:70])))

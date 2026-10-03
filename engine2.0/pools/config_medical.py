@@ -1,6 +1,9 @@
 """Medical pool: 化学制药 + 生物制药 (v2.0)"""
+import os as _os
+
 # 215 stocks from Tushare stock_basic
-DB_PATH = "data/medical.db"
+# v2.9: 原为相对路径 "data/medical.db"（依赖 cwd），改为基于 __file__ 的绝对路径
+DB_PATH = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "data", "medical.db")
 CGS_STRONG = 10
 REGIME_BASE = 0
 
