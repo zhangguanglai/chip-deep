@@ -2,7 +2,14 @@
 
 A股**筹码动能**监控引擎：基于 Tushare 的筹码分布（cyq_chips / cyq_perf）计算主力吸筹/派发动能，按**星级**输出每日信号，并保留完整回测飞轮。
 
-当前为 **v2.8**（科技 / 医疗双池）。
+当前为 **v2.9.1**（科技 / 医疗双池）。
+
+> ### ⚠️ 有效性声明（必读）
+> 本引擎的**信号有效性未被证实**。经 4 切分点 × 14 策略的稳健性复核，
+> **没有任何策略通过全部切分点**，且存在**结构性可执行性死结**
+> （有微弱优势的桶每天筛 76 只，可执行的桶又无优势）。
+> **请把它当作"筹码形态观察工具"，不要作为交易依据。**
+> 详见 `docs/methodology/negative_results.md`。
 
 ---
 
@@ -34,12 +41,15 @@ python price_trend_chart.py 688143.SH 10
 
 | 工具 | 用途 |
 |:--|:--|
+| `capacity_check.py` | **可执行性筛查**（秒级·只读）：每个信号桶每日筛出几只？先跑这个，再跑回测 |
 | `verify_data_quality.py` | 数据质量门禁：覆盖度 / NULL / 一致性 / 越界 / 血缘 / schema。退出码 0=通过 |
-| `backtest_guard.py` | **回测防伪门禁**：多开工日 + 随机对照 + PASS/FAIL |
+| `backtest_guard.py` | **回测防伪门禁**：多开工日 + 随机对照 + 多切分点（`--splits`）稳健性矩阵 |
 
 ```bash
+python capacity_check.py --pool tech          # 容量/可执行性（先跑，最便宜）
 python verify_data_quality.py                 # 两池数据体检
-python backtest_guard.py --pool tech          # 全部内置策略的防伪检验
+python backtest_guard.py --pool tech          # 全部内置策略的防伪检验（默认跨周期两段）
+python backtest_guard.py --pool tech --splits auto    # 多切分点稳健性矩阵
 python backtest_guard.py --pool tech --strategy sig_4 --offsets 20 --sims 2000
 ```
 
@@ -47,10 +57,20 @@ python backtest_guard.py --pool tech --strategy sig_4 --offsets 20 --sims 2000
 > 本项目曾用**单一调仓日历**评估组合表现，得出过 `+70%`、`+94%` 等结论 —— 事后发现同一策略只把调仓起点挪几天，结果能从 **−24.71% 变到 +70.08%**（标准差 33.6）。
 > **因此：任何组合层面的"累计收益/回撤"结论，必须先用 `backtest_guard.py` 过 20 个开工日 + 随机对照。** 未通过门禁的数字不得作为策略依据。
 
+## 方法论与负结论（**本项目最有价值的产出**）
+
+| 文档 | 内容 |
+|:--|:--|
+| [`docs/methodology/falsification_playbook.md`](docs/methodology/falsification_playbook.md) | **策略证伪手册**：8 条防自欺检查（多切分点 / 随机对照 / 容量 / golden 基线 / 证据先于结论…），每条都附本项目真实抓到的案例 + 应用场景矩阵 |
+| [`docs/methodology/negative_results.md`](docs/methodology/negative_results.md) | **负结论登记册**：8 条已被严格检验的否定结论（含"什么情况下可推翻"），用于排除法，避免重复踩坑 |
+
+> **为什么这两个文档比引擎重要**：散户亏损的主因不是"没有策略"，而是**无法判断策略是真的还是运气**。
+> 这套方法论能在**数小时内**回答"这个想法值不值得投入"，且**不绑定筹码数据** —— 可用于验证任何新策略。
+
 ## 测试与 CI
 
 ```bash
-python engine2.0/tests/test_static.py       # 静态回归（12 项，仅标准库，<2s）
+python engine2.0/tests/test_static.py       # 静态回归（14 项，仅标准库，<2s）
 python engine2.0/tests/test_star_rules.py   # 星级规则矩阵（20 项，纯函数）
 python engine2.0/tests/test_contract.py     # 返回值契约（5 项，静态部分 CI 可跑）
 python engine2.0/tests/test_golden.py       # 端到端黄金回归（需 data/*.db）

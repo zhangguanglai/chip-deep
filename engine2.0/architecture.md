@@ -113,7 +113,8 @@
 ### 支撑 / 工具
 | 模块 | 行数 | 职责 |
 |:--|--:|:--|
-| `backtest_guard.py` | 317 | **回测防伪门禁**：多开工日 + 随机对照 + 跨周期两段 |
+| `backtest_guard.py` | 317 | **回测防伪门禁**：多开工日 + 随机对照 + 跨周期两段 + 多切分点矩阵 |
+| `capacity_check.py` | 118 | **可执行性筛查**（秒级·只读）：每桶每日标的数分布 + 评级 |
 | `verify_data_quality.py` | 214 | **数据质量门禁**：7 项检查 + 退出码 |
 | `download_today.py` | 86 | 单日补下载 |
 | `backfill_tech_gaps.py` | 77 | 历史缺口回填（复用 db_writer） |
@@ -206,7 +207,8 @@
 | `tests/test_contract.py` | 5 项：返回字段 ⊂ `SignalResult` 契约（双向校验） | CI |
 | `tests/test_golden.py` | 1 项（8 用例）：`analyze_one` 逐字段等于基线 | 本地（需 DB） |
 | `verify_data_quality.py` | 数据体检（覆盖 / NULL / 一致性 / 越界 / 血缘 / schema / 时效） | 手动 |
-| `backtest_guard.py` | 策略防伪（v1.2 默认跨周期两段） | 手动 |
+| `backtest_guard.py` | 策略防伪（v1.3 默认跨周期两段 + `--splits` 多切分点矩阵） | 手动 |
+| `capacity_check.py` | 可执行性（容量）筛查 —— **跑回测前先跑这个** | 手动 |
 | `.github/workflows/ci.yml` | `compileall` + 静态测试 | ⚠️ 未提交（token 缺 `workflow` scope） |
 
 ## 八、架构决策记录（ADR）
