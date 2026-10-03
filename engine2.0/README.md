@@ -50,13 +50,17 @@ python backtest_guard.py --pool tech --strategy sig_4 --offsets 20 --sims 2000
 ## 测试与 CI
 
 ```bash
-python engine2.0/tests/test_static.py      # 静态回归测试（仅标准库，<2s，无需数据/凭据）
+python engine2.0/tests/test_static.py       # 静态回归（11 项，仅标准库，<2s）
+python engine2.0/tests/test_star_rules.py   # 星级规则矩阵（20 项，纯函数）
+python engine2.0/tests/test_golden.py       # 端到端黄金回归（需 data/*.db）
 ```
 
 | 项 | 说明 |
 |:--|:--|
-| `engine2.0/tests/test_static.py` | 9 项静态回归测试（标准库 + AST） |
-| `engine2.0/requirements.txt` | 运行依赖声明 |
+| `tests/test_static.py` | 静态回归：符号存在性 / 裸 except / 配置单一来源 / schema / 相对路径禁令 |
+| `tests/test_star_rules.py` | `core.base_stars()` 规则矩阵 —— 策略核心规则可被独立测试 |
+| `tests/test_golden.py` | `analyze_one` 输出必须与 `tests/golden_baseline.json` 逐字段一致 —— **重构安全网** |
+| `requirements.txt` | 运行依赖声明 |
 | `.github/workflows/ci.yml` | push / PR 自动跑 `compileall` + 静态测试 |
 
 **已建立的回归防线**：
@@ -64,8 +68,10 @@ python engine2.0/tests/test_static.py      # 静态回归测试（仅标准库�
 | 编号 | 防线 | 背景 |
 |:--|:--|:--|
 | P0-A | 包级导出符号必须真实存在（AST 校验） | 原 `__init__.py` 引用了 4 个不存在的符号 |
-| P0-B | 核心路径禁止裸 `except`；`run_daily` 必须收集分析错误 | `except: pass` 曾使 5 个交易日的信号**静默消失** |
+| P0-B | 全项目禁止裸 `except`；`run_daily` 必须收集分析错误 | `except: pass` 曾使 5 个交易日的信号**静默消失** |
 | P0-C | 池配置单一来源（`CGS_STRONG` 不得本地重复定义） | 同一参数曾在两处取不同值（5 vs 10） |
+| P1 | 禁止相对路径访问 `data/`（须 `os.path.join(__file__, ...)`） | 相对路径使 `turnover_today` 从非项目目录运行时**静默变 0** |
+| P1 | 所有组合层结论必须过 `backtest_guard.py` | 单一调仓日历曾产出从 −24.7% 到 +70.1% 的"结论" |
 
 ---
 
