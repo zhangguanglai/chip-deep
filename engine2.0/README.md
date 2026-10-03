@@ -63,6 +63,7 @@ python backtest_guard.py --pool tech --strategy sig_4 --offsets 20 --sims 2000
 |:--|:--|
 | [`docs/methodology/falsification_playbook.md`](docs/methodology/falsification_playbook.md) | **策略证伪手册**：8 条防自欺检查（多切分点 / 随机对照 / 容量 / golden 基线 / 证据先于结论…），每条都附本项目真实抓到的案例 + 应用场景矩阵 |
 | [`docs/methodology/negative_results.md`](docs/methodology/negative_results.md) | **负结论登记册**：8 条已被严格检验的否定结论（含"什么情况下可推翻"），用于排除法，避免重复踩坑 |
+| [`docs/methodology/new_factor_guide.md`](docs/methodology/new_factor_guide.md) | **新因子接入指南**：验证一个新想法要改哪里、改几行、有哪些坑（含前视偏差 / 位置元组陷阱 / 改造建议） |
 
 > **为什么这两个文档比引擎重要**：散户亏损的主因不是"没有策略"，而是**无法判断策略是真的还是运气**。
 > 这套方法论能在**数小时内**回答"这个想法值不值得投入"，且**不绑定筹码数据** —— 可用于验证任何新策略。
