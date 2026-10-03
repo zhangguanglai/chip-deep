@@ -1,206 +1,254 @@
-# chip-deep — 架构与运维文档 v2.7
+# chip-deep engine2.0 — 架构设计文档 (v2.9)
+
+**更新**: 2026-10-03 | **代码规模**: 20 个模块 / 3,852 行 | **数据**: raw 1.6 GB + 两池各 381 天
+**上一版**: v2.7 架构文档（见 `PROJECT_CLOSURE_v2.7.md` 与 git 历史）
 
 ---
 
 ## 一、系统全景
 
 ```
-                       Tushare API (cache-first: 零重复调用)
-                cyq_chips / cyq_perf / daily / daily_basic
-                                   │
-                         raw_data.py (缓存层)
-                                   │
-                         data/raw_data.db (433 MB)
-                    (122天 × 433只, 6表, 两池共用)
-                                   │
-              ┌────────────────────┼────────────────────┐
-              │                    │                    │
-     market_momentum.py     core.py:analyze()      verify.py
-     (pool regime)          (策略引擎)             (审计面板)
-              │                    │                    │
-         regime_5d         D1_pattern, stars           │
-              │            fresh_5, cgs_tier           │
-              │            boost_tag, os_tag           │
-              │                    │                    │
-              └────────────────────┼────────────────────┘
-                                   │
-              ┌────────────────────┴────────────────────┐
-              │                                         │
-     data/tech.db (15 MB)                   data/medical.db (8 MB)
-     predictions 49列, 9,638行             predictions 49列, 17,787行
-     171只 × 108天                         215只 × 86天
-              │                                         │
-              └────────────────────┬────────────────────┘
-                                   │
-              ┌────────────────────┼────────────────────┐
-              │                    │                    │
-        report.py           gen_batch_report.py   price_trend_chart.py
-        (个股6卡片)           (批量16列)            (趋势图3面板)
+┌─────────────────────── 数据源 ────────────────────────┐
+│  Tushare API: daily / cyq_chips / cyq_perf / daily_basic / trade_cal
+└──────────────────────────┬───────────────────────────┘
+                           │ cache-first（零重复调用）
+┌──────────────────────────▼───────────────────────────┐
+│  raw_data.py  TushareLocalProvider                    │  ← 数据层
+│  data/raw_data.db (1.6 GB, 6 表, 两池共用)            │
+│    raw_daily 164k / raw_perf 164k / raw_chips 16.3M   │
+│    raw_turnover 161k / raw_basic 5.6k / raw_cal 638   │
+└──────────────────────────┬───────────────────────────┘
+                           │
+        ┌──────────────────┼──────────────────┐
+        ▼                  ▼                  ▼
+┌───────────────┐  ┌───────────────┐  ┌──────────────┐
+│chip_momentum  │  │market_momentum│  │   models     │  ← 原语层
+│(筹码轨迹/模式)│  │(池级 regime)  │  │(SignalResult)│
+└───────┬───────┘  └───────┬───────┘  └──────┬───────┘
+        └──────────┬───────┘                 │
+                   ▼                         │
+          ┌─────────────────┐                │
+          │   core.py       │◄───────────────┘   ← 引擎层
+          │  analyze() 622行│
+          │  base_stars()   │ ← 策略规则（可单测）
+          └────────┬────────┘
+                   │ SignalResult (91 字段契约)
+        ┌──────────┼──────────┬───────────┐
+        ▼          ▼          ▼           ▼
+┌────────────┐┌──────────┐┌──────────┐┌──────────────┐  ← 应用层
+│ run_daily  ││ report.py││  intraday││gen_batch_rpt │
+│(落库入口)  ││(个股报告)││(盘中提示)││(批量排名)    │
+└─────┬──────┘└──────────┘└──────────┘└──────────────┘
+      │ db_writer.py（唯一写入路径）
+      ▼
+┌──────────────────────────────────────────────────────┐
+│ data/tech.db (15 MB) / data/medical.db (22 MB)       │
+│   predictions 52 列 × 381 天 × (171 / 215) 只        │
+└──────────────────────────────────────────────────────┘
+      ▲
+      │  工程化设施（横切）
+┌─────┴────────────────────────────────────────────────┐
+│ verify_data_quality.py  数据质量门禁（7 项检查）      │
+│ backtest_guard.py       回测防伪门禁（v1.2 默认跨周期两段）
+│ log_setup.py            统一日志（替代 print）        │
+│ tests/ (38 项)          静态 / 规则 / 契约 / 黄金回归 │
+│ schema/                 DDL 落盘                     │
+└──────────────────────────────────────────────────────┘
 ```
 
----
+## 二、模块清单（20 个 / 3,852 行）
 
-## 二、数据架构
-
-### 2.1 raw_data.db — 缓存 (433 MB, 只读, 两池共用)
-
-| 表 | 行数 | 覆盖 | 用途 |
-|:--|--:|:--|:--|
-| raw_cal | 191 | 全年 | 交易日历 |
-| raw_daily | 51,582 | 122d × 433只 | 日线 OHLCV |
-| raw_perf | 51,425 | 122d × 433只 | cyq_perf (WAC+wr) |
-| raw_chips | 5,325,127 | 122d × 433只 × ~100bins | 筹码分布 |
-| raw_basic | 433 | 全A股 | 股票信息 |
-| raw_turnover | 50,373 | 122d × 415只 | 换手率 |
-
-> cache-first: TushareLocalProvider 先查 raw_data.db, 缺失才调 API. analyze() 只读缓存, 零重复API.
-
-### 2.2 分析结果库
-
-| DB | 列 | 行 | 天 | 只 | T+5 | T+10 |
-|:--|:--:|--:|:--:|:--:|:--:|:--:|
-| tech.db | 49 | 9,638 | 108 | 171 | 96% | 91% |
-| medical.db | 49 | 17,787 | 86 | 215 | 100% | 98% |
-
-### 2.3 predictions 表 (49列, 两池一致)
-
-| 分组 | 字段 | 科技 | 医疗 |
-|:--|:--|:--|:--|
-| 标识 | run_id, ts_code, T_day | ✅ | ✅ |
-| 价格 | price_T, weight_avg | ✅ | ✅ |
-| 模式 | D1_pattern, D1_label, D1_intensity, D1_confidence | ✅ | ✅ |
-| 5d模式 | D1_5d_pattern, D1_5d | ❌ | ✅ |
-| 动能 | cgs, cgs_short, wr, wr_delta_3d, os | ✅ | ✅ |
-| 星级 | stars | ✅ | ✅ |
-| 增强 | fresh_5, cgs_tier, boost_tag, os_tag | ✅ | ✅ |
-| 轨迹 | d1_p_slope, d1_w_wide, d1_cgs_chip | ✅ | ✅ |
-| 市场 | regime_5d, vol_ratio | ✅ | ✅ |
-| 换手 | turnover_today, turnover_5d, turnover_chg | ✅ | ✅ |
-| 回测 | correct5, chg5, correct10, chg10 | ✅ | ✅ |
-
-> v2.7 移除6废弃列: early_signal, stop_loss, tp1, veto_triggered, vd5, vd10
-
-### 2.4 数据质量基线
-
-| 维度 | 科技 | 医疗 |
-|:--|:--|:--|
-| raw_data缓存 | 122/122d ✅ | 122/122d ✅ |
-| NULL率 | <1% | <1% |
-| correct5/chg5一致 | 0 errors | 0 errors |
-| D1_pattern覆盖 | 98.6% | 39.2% |
-
----
-
-## 三、数据处理管道
-
-```
-Layer 0: API → raw_data.db (cache-first)
-Layer 1: analyze() → chip_momentum → D1_pattern + 轨迹
-Layer 2: stars = pattern + regime + cgs/wr/wr_delta (池差异化)
-Layer 3: 增强 = fresh_5 + boost_tag + os_tag (仅科技池)
-Layer 4: INSERT + T+5/T+10 → report/gen_batch/chart
-```
-
----
-
-## 四、两池差异
-
-| 维度 | 科技池 | 医疗池 | 根因 |
-|:--|:--|:--|:--|
-| 依赖指标 | 6 | 4 | cgs/换手不适用 |
-| cgs | 核心驱动 | 负相关移除 | 77%记录cgs<0 |
-| wr | 降级 | 升级(4★) | 温区acc最优 |
-| wr_delta | 降级 | 升级(3★) | 回升=买入确认 |
-| 换手率 | STRONG增强 | 无预测力 | acc区间持平 |
-| Bull信号 | 4★可用 | 全1★ | acc<35% |
-| 信号率 | 52% | 27% | 医疗筹码惰性 |
-| 天数 | 108d | 86d | Jan-Feb医疗无pattern |
-
----
-
-## 五、星级评分逻辑
-
-**科技池**:
-```
-drive_up+Bear = 5★   accumulate+Bear+cgs≥10 = 4★
-accumulate+Bull+cgs≥10 = 4★   accumulate+Bear = 3★
-drive_up+Bull = 3★   wash+Bear = 2★
-降级: cgs≥40→-1★, wr_delta<-50→-1★ (仅Bear)
-```
-
-**医疗池**:
-```
-accumulate+Bear+wr[40,80) = 4★
-any+Bear+wr_delta>0 = 3★   any+Bear = 2★
-any+Bull = 1★
-降级: 无 (内嵌)
-```
-
----
-
-## 六、模块清单
-
-| 模块 | 职责 |
+### 配置层（⚠️ 结构不对称，见第九节）
+| 位置 | 角色 |
 |:--|:--|
-| core.py | 策略引擎 |
-| chip_momentum.py | 11帧轨迹+5模式 |
-| report.py | 个股6卡片 |
-| gen_batch_report.py | 批量16列 |
-| market_momentum.py | 科技池regime |
-| pools/medical_momentum.py | 医疗池regime |
-| intraday.py | 盘中分析 |
-| price_trend_chart.py | 趋势图 |
-| run_daily.py | 统一入口 |
-| configs/ | 池配置 |
-| raw_data.py | 缓存提供器 |
-| flywheel/verify.py | 审计面板 |
+| `configs/tech.py` | **科技池权威定义**：`CODES`（来自 `config.toml[batch]`）、`DB`、`CGS_STRONG=10` |
+| `configs/medical.py` | **医疗池转发层**：`CODES = pools.config_medical.MEDICAL_CODES`（统一 `configs.<pool>` 调用面） |
+| `pools/config_medical.py` | **医疗池权威定义**：`MEDICAL_CODES`、`CGS_STRONG`、`REGIME_BASE`、`DB_PATH` |
+| `pools/medical_momentum.py` | 医疗池专属动量（不混入科技池 regime） |
 
----
+### 数据层
+| 模块 | 行数 | 职责 |
+|:--|--:|:--|
+| `raw_data.py` | 124 | `TushareLocalProvider`：cache-first 读写 raw_data.db |
+| `provider.py` | 13 | Provider 单例（失败时降级为直连 tushare） |
+| `schema/*.sql` | — | `predictions`(52 列) / `raw_data`(6 表) DDL 落盘 |
 
-## 七、运维
+### 原语层
+| 模块 | 行数 | 职责 |
+|:--|--:|:--|
+| `chip_momentum.py` | 216 | 筹码轨迹/斜率/模式分类/强度 —— **结构最健康（8 函数，最大 57 行）** |
+| `market_momentum.py` | 74 | 池级 regime（T-5 池均，单条 SQL） |
+| `models.py` | 157 | `SignalResult` 契约（**91** 字段 TypedDict）+ `REQUIRED_FIELDS` |
 
-### 7.1 技能入口
+### 引擎层
+| 模块 | 行数 | 职责 |
+|:--|--:|:--|
+| `core.py` | **959** | `analyze()`(622 行) 主编排 + 4 个已提取辅助函数 |
 
-| 技能 | 用途 | 示例 |
-|:--|:--|:--|
-| `/chip-deep` | 个股深度分析 + 图形 | "广联航空 同步输出图形分析" |
-| `/chip-daily` | 每日全量批量扫描 | "--pool tech / --pool medical" |
+**core.py 内部结构**（v2.9 拆分后）：
 
-### 7.2 CLI
+| 函数 | 行数 | 说明 |
+|:--|--:|:--|
+| `base_stars()` | 50 | **策略核心规则**（池差异化星级），可独立单测 |
+| `_load_market_data()` | 53 | daily / cyq_perf / stock_basic 加载 + 校验 |
+| `_load_chips()` | 24 | 最近 11 日筹码（含回退，**限 3 次**） |
+| `_read_turnover()` | 35 | 换手率读取（唯一含 DB IO 的辅助段） |
+| `analyze()` | **622** | 编排 + 指标计算 + 结果组装 ⚠️ 仍偏大 |
+| 其余（入口/自检） | 89 | `auto_detect_today` / `verify` / `analyze_one` 等 |
 
-```bash
-# 每日扫描
-python run_daily.py                     # 科技池
-python run_daily.py --pool medical      # 医疗池
+### 应用层
+| 模块 | 行数 | 职责 |
+|:--|--:|:--|
+| `run_daily.py` | 136 | 统一入口：全池扫描 → 落库（含失败重试） |
+| `report.py` | **435** | 个股 6 卡片报告（`format_full_report` 386 行 ⚠️） |
+| `gen_batch_report.py` | 153 | 批量排名报告 + 高密度日降噪 |
+| `intraday.py` | 229 | 盘中提示（`analyze_intraday` 190 行） |
+| `price_trend_chart.py` | 240 | 价格 + cgs 图（`draw_chart` 226 行） |
+| `chip_chart.py` | 145 | 筹码分布图 |
+| `add_stock.py` | 129 | 加标的（写 config.toml） |
 
-# 个股分析
-python -c "from report import format_full_report; from core import analyze_one; print(format_full_report(analyze_one('CODE')))"
+### 支撑 / 工具
+| 模块 | 行数 | 职责 |
+|:--|--:|:--|
+| `backtest_guard.py` | 317 | **回测防伪门禁**：多开工日 + 随机对照 + 跨周期两段 |
+| `verify_data_quality.py` | 214 | **数据质量门禁**：7 项检查 + 退出码 |
+| `download_today.py` | 86 | 单日补下载 |
+| `backfill_tech_gaps.py` | 77 | 历史缺口回填（复用 db_writer） |
+| `db_writer.py` | 61 | **predictions 唯一写入路径**（38 列映射） |
+| `log_setup.py` | 79 | 统一日志（修复 Windows print 编码陷阱） |
+| `compute_grade.py` | 8 | 小工具 |
 
-# 图形分析
-python price_trend_chart.py CODE 10
+## 三、依赖规则（**无循环依赖** ✅）
 
-# 审计
-python flywheel/verify.py tech
-python flywheel/verify.py medical
-
-# 数据质量
-python -c "
-import sqlite3
-for db in ['tech','medical']:
-    c=sqlite3.connect(f'data/{db}.db')
-    r=c.execute('SELECT COUNT(*),COUNT(DISTINCT T_day) FROM predictions').fetchone()
-    print(f'{db}: {r[0]}r/{r[1]}d')
-"
+```
+原语层    chip_momentum · market_momentum · raw_data · models · log_setup   （零内部依赖）
+   ↓
+数据接入  provider → raw_data
+   ↓
+引擎      core → chip_momentum, market_momentum, models, provider, raw_data
+写入      db_writer → models
+   ↓
+应用      run_daily → core, configs, pools, db_writer, log_setup, gen_batch_report
+          report / intraday / price_trend_chart → core, market_momentum
+   ↓
+工具      backtest_guard / verify_data_quality → configs, pools（只读池配置）
 ```
 
+**架构规则（应由 review 遵守）**
+1. 依赖只能**自上而下**：原语层不得引用引擎/应用层
+2. **所有 predictions 写入必须经 `db_writer`**（禁止各处重写 INSERT 列映射）
+3. **所有返回值须符合 `models.SignalResult` 契约**（由测试强制）
+4. 核心路径**禁止裸 `except`**、禁止**相对路径**访问 `data/`（由测试强制）
+5. 密钥**只走环境变量**（由测试强制）
+
+## 四、端到端数据流
+
+```
+① 扫描  run_daily.scan_pool(pool, date)
+          ├─ market_momentum._market_momentum(date) → regime
+          └─ for code in 池:
+               core.analyze_one(code, d_today_str=date)
+                 ├─ _load_market_data()   daily / perf / basic
+                 ├─ _load_chips()         最近 11 日筹码
+                 ├─ 筹码分箱 + 指标计算    D1/D5/D7 模式、cgs、wr、迁移速度…
+                 ├─ base_stars()          池差异化星级
+                 └─ 修正层                wr 崩塌 / 过热 / 系统风险熔断
+                    → SignalResult(91 字段)
+               db_writer.insert_signal() → predictions(38 列)
+               失败重试 2 次 + errors 汇总（**禁止静默丢弃**）
+
+② 报告  report.format_full_report(r)          → 个股 6 卡片
+        gen_batch_report.generate(date, pool)  → 批量排名（含高密度降噪）
+
+③ 验证  correct5/chg5 · correct10/chg10 ← T+N 收盘价回填
+        verify_data_quality.py  → 数据体检
+        backtest_guard.py       → 策略防伪（v1.2 默认跨周期两段）
+```
+
+## 五、策略引擎设计（core 流水线）
+
+| 阶段 | 输入 | 输出 | 可测性 |
+|:--|:--|:--|:--|
+| 窗口构造 | `d_today_str` + 日历 | 30 个交易日窗口 | 间接 |
+| 数据加载 | ts_code | df_daily / df_perf / basic | 函数级 |
+| 筹码加载 | ts_code | 11 个日期的筹码分布 | 函数级 |
+| 分箱 | 当日筹码 | `bins` / `bp_map`（各期直方图） | 间接 |
+| 模式识别 | 筹码轨迹 | `D1_pattern` ∈ {accumulate, drive_up, wash, distribute} | `chip_momentum` |
+| **星级判定** | pattern + regime + cgs + wr | **1–5★** | ✅ **`base_stars()` 直接单测（20 项）** |
+| 修正层 | 相互指标 | 降级 / 熔断 | 端到端（golden） |
+| 组装 | 全部中间量 | 91 键 SignalResult | ✅ 契约测试 |
+
+**关键设计事实**
+- **医疗池分支不使用 `cgs_strong`**（仅科技池分支使用）→ 参数统一不影响历史结果
+- **科技池 5★ 只在弱势（`_mr<0`）+ `drive_up` 出现**；**医疗池牛市日最高 1★**
+- **系统风险熔断**：池均跌幅 > 2% 时 5★ 降为 4★
+- **T+10 为主回测窗口**（`correct10` / `chg10`）
+
+## 六、数据层设计
+
+| DB | 大小 | 内容 | 归档策略 |
+|:--|--:|:--|:--|
+| `raw_data.db` | **1.6 GB** | 原始缓存（raw_chips 占 16.3M 行） | ⚠️ 无（单文件 SQLite） |
+| `tech.db` | 15 MB | 科技池 predictions（28,542 行 / 381 天） | — |
+| `medical.db` | 22 MB | 医疗池 predictions（48,845 行 / 381 天） | — |
+
+三个 DB 均在 `.gitignore` 中（**不入库**，运行时生成）。
+
+## 七、工程化设施
+
+| 设施 | 内容 | 触发 |
+|:--|:--|:--|
+| `tests/test_static.py` | 12 项：符号存在 / 裸 except / 配置单一来源 / schema / **相对路径禁令** / **密钥禁令** | CI |
+| `tests/test_star_rules.py` | 20 项：`base_stars()` 规则矩阵 | CI |
+| `tests/test_contract.py` | 5 项：返回字段 ⊂ `SignalResult` 契约（双向校验） | CI |
+| `tests/test_golden.py` | 1 项（8 用例）：`analyze_one` 逐字段等于基线 | 本地（需 DB） |
+| `verify_data_quality.py` | 数据体检（覆盖 / NULL / 一致性 / 越界 / 血缘 / schema / 时效） | 手动 |
+| `backtest_guard.py` | 策略防伪（v1.2 默认跨周期两段） | 手动 |
+| `.github/workflows/ci.yml` | `compileall` + 静态测试 | ⚠️ 未提交（token 缺 `workflow` scope） |
+
+## 八、架构决策记录（ADR）
+
+| # | 决策 | 理由 | 代价 |
+|--:|:--|:--|:--|
+| 1 | 用 **TypedDict** 而非运行时 dataclass 定义 `SignalResult` | 91 字段被 7 个下游以 `r.get()` 消费，且 `analyze_one` 会动态追加键；改 dataclass 破坏面大 | 无 `r.stars` 属性访问语法 |
+| 2 | **单一写入路径** `db_writer` | 两份 INSERT 列映射曾造成漂移 | — |
+| 3 | 核心路径**禁止裸 except** | 裸 except 吞掉 `KeyboardInterrupt`；曾掩盖 5 天信号丢失 | — |
+| 4 | 回退枚举**限制 3 次** | 原最多 30 次，对"数据源无筹码"的日期空耗 API 配额，是频率超限放大器 | 极少数标的回退不足 |
+| 5 | 回测**默认跨周期两段** | 单一区间无法区分"结构性有效"与"特定行情" | 耗时翻倍 |
+| 6 | 每个参数**只有一处权威源**（`config.toml` / `pools/config_medical.py`） | 同一参数曾两处取值不同（5 vs 10），导致医疗池星级错判 | ⚠️ 两池权威位置不对称 |
+| 7 | 密钥**只走环境变量** | config.toml 曾含明文 token（已清理 + 加测试防线） | — |
+
+## 九、已知架构债务
+
+| 级别 | 债务 | 现状与建议 |
+|:--:|:--|:--|
+| **P1** | `analyze()` 622 行、`format_full_report()` 386 行、`draw_chart()` 226 行 | 已拆分数据加载与规则；继续拆分须引入**上下文对象**（而非继续加函数参数） |
+| **P1** | 91 字段裸 dict 返回 | 已有 TypedDict 契约，但无运行时类型检查（可加 mypy） |
+| **P1** | 池配置**权威位置不对称** | 科技池权威在 `configs/tech.py`，医疗池权威在 `pools/config_medical.py`（`configs/medical.py` 仅为转发）。应统一到 `configs/`（或全留 `pools/`），消除双入口认知负担 |
+| **P1** | `raw_data.db` 1.6 GB 单文件 | 无归档/分区策略，备份迁移困难 |
+| **P2** | 日志仅 `run_daily` 使用 | 其他模块仍用 `print` |
+| **P2** | CI 未启用 | 待 token `workflow` scope |
+| **P2** | `LEGACY/` 21 个归档脚本 | 占仓库体积，但有追溯价值 |
+| **P2** | 跨周期结论**依赖切分点** | 样本仅 381 天；需 `--splits` 多切分点复核 |
+
+## 十、演进历史
+
+| 版本 | 时间 | 关键变化 |
+|:--|:--|:--|
+| v2.5 | 2026-06 | 筹码动能引擎成型（`D1_pattern` + 星级） |
+| v2.7 | 2026-07 | 双池（科技/医疗）、49 列 schema、T+10 主窗口 |
+| v2.8 | 2026-08 | 高密度日降噪、系统风险熔断、报告重构 |
+| **v2.9** | **2026-10** | **结构整理 + P0 三修 + 单一写库 + 返回值契约 + 38 项测试 + 统一日志 + 回测防伪门禁（跨周期两段）+ schema 落盘 + 4 个数据侧缺陷修复** |
+
+### v2.9 修复的 4 个"静默缺陷"（此前全被吞掉）
+
+| # | 缺陷 | 影响 |
+|--:|:--|:--|
+| 1 | 筹码分箱索引越界（`searchsorted` 返回 `len()`） | 数据异常时崩溃 |
+| 2 | 回退枚举放大器（最多 30 次） | **cyq_chips 频率超限**；失败率 5~16 只/天 → 0 |
+| 3 | 分箱退化时 `argmax of empty sequence` | 难以诊断 |
+| 4 | `run_daily` 无失败重试 | 重扫导致**数据退化** |
+
 ---
 
-## 八、变更历史
-
-| 版本 | 日期 | 变更 |
-|:--|:--|:--|
-| v2.7 | 2026-07-09 | 数据架构审查; 6列废弃删除; 两池49列对齐; raw_turnover 100%医疗; cache-first; 医疗池4级单调; D1_5d 100%; verify只读审计; run_daily统一入口 |
-| v2.6 | 2026-07-08 | 多池架构; tier移除; 早信→cgs_tier; DB→tech.db |
-| v2.5 | 2026-07-06 | 星级简化; 医疗独立阈值; D1轨迹持久化 |
-| v2.4 | 2026-07-03 | 46列, 早信+换手, 7卡片 |
-| v2.0 | 2026-06 | 5星系统; 回测闭环 |
+*本文档为 engine2.0 的权威架构参考。使用说明见 `README.md`；分析结论见 `docs/analysis/`。*
