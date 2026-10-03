@@ -121,25 +121,52 @@ class TestNoSilentErrorDrop(unittest.TestCase):
 
 
 class TestPoolConfigSingleSource(unittest.TestCase):
-    """P0-C: 池配置单一来源，禁止同一参数多处定义。"""
+    """P0-C: 池配置单一来源 —— 禁止同一参数多处定义。
 
-    def _medical_cfg(self):
-        return os.path.join(ROOT, "configs", "medical.py")
+    v2.9.1: 权威已**统一到 configs/**（tech: configs/tech.py, medical: configs/medical.py）。
+    历史背景: 同一参数曾三处口径不一致 —— configs/medical.py 写 5、
+    pools/config_medical.py 写 10、config.toml [pools.medical] 写 cgs_strong=5，
+    且 config.toml 那份还带 50 只（错误）codes，导致医疗池星级错判。
+    本测试由「必须从 pools 导入」改为**正向**规范：CGS_STRONG 只允许在 configs/ 定义。
+    """
 
-    def test_cgs_strong_not_redefined_locally(self):
-        for n in ast.walk(_tree(self._medical_cfg())):
-            if isinstance(n, ast.Assign):
-                for t in n.targets:
-                    if isinstance(t, ast.Name) and t.id == "CGS_STRONG":
-                        self.fail("configs/medical.py 不应本地定义 CGS_STRONG（应从 pools.config_medical 导入）")
+    ALLOWED_CGS_FILES = {"configs/tech.py", "configs/medical.py"}
 
-    def test_cgs_strong_imported_from_pools(self):
-        imported = set()
-        for n in ast.walk(_tree(self._medical_cfg())):
-            if isinstance(n, ast.ImportFrom) and n.module and "config_medical" in n.module:
-                imported |= {a.name for a in n.names}
-        self.assertIn("CGS_STRONG", imported,
-                      "configs/medical.py 未从 pools.config_medical 导入 CGS_STRONG")
+    def test_cgs_strong_defined_only_in_configs(self):
+        offenders = []
+        for dirpath, dirnames, filenames in os.walk(ROOT):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+            for fn in filenames:
+                if not fn.endswith(".py"):
+                    continue
+                p = os.path.join(dirpath, fn)
+                rel = os.path.relpath(p, ROOT).replace(os.sep, "/")
+                for n in ast.walk(_tree(p)):
+                    if isinstance(n, ast.Assign):
+                        for t in n.targets:
+                            if isinstance(t, ast.Name) and t.id == "CGS_STRONG":
+                                if rel not in self.ALLOWED_CGS_FILES:
+                                    offenders.append("%s:%d" % (rel, n.lineno))
+        self.assertEqual(offenders, [],
+                         "CGS_STRONG 只应在 configs/ 的池配置中定义，违规处: %s" % offenders)
+
+    def test_medical_pool_config_is_authoritative(self):
+        """configs/medical.py 必须是医疗池的完整权威（五项齐备）。"""
+        defined = _defined_names(os.path.join(ROOT, "configs", "medical.py"))
+        for k in ("CODES", "CGS_STRONG", "REGIME_BASE", "DB", "NAME"):
+            self.assertIn(k, defined, "configs/medical.py 缺少 %s（医疗池权威配置）" % k)
+
+    def test_no_legacy_pool_config_entry(self):
+        """防止回退到双入口: pools/config_medical.py 不得重新出现。"""
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "pools", "config_medical.py")),
+                         "pools/config_medical.py 已废弃（v2.9.1 统一到 configs/），不应重新引入")
+
+    def test_config_toml_has_no_medical_pool_section(self):
+        """防止死配置复活: config.toml 不应再含 [pools.medical]（旧值 50只/cgs=5 错误）。"""
+        import toml
+        cfg = toml.load(os.path.join(ROOT, "config.toml"))
+        self.assertNotIn("medical", cfg.get("pools", {}),
+                         "config.toml 不应含 [pools.medical]（权威在 configs/medical.py）")
 
 
 class TestCoreModulesImportable(unittest.TestCase):

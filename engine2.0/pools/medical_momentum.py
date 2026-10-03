@@ -1,7 +1,7 @@
 """Medical pool momentum - independent regime_5d (v2.1 cached)"""
 import sys, os, sqlite3, datetime
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from pools.config_medical import MEDICAL_CODES, REGIME_BASE
+from configs.medical import CODES as MEDICAL_CODES, REGIME_BASE
 
 def medical_momentum(target_date=None):
     if target_date is None:

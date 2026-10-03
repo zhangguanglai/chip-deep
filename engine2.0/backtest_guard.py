@@ -49,7 +49,7 @@ class Market:
             db = os.path.join(ROOT, 'data', 'tech.db')
             codes = list(CODES)
         else:
-            from pools.config_medical import MEDICAL_CODES
+            from configs.medical import CODES as MEDICAL_CODES
             db = os.path.join(ROOT, 'data', 'medical.db')
             codes = list(MEDICAL_CODES)
         self.codes_all = codes

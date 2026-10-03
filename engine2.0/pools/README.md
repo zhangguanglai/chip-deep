@@ -1,45 +1,45 @@
-# Spec: 医药医疗股票池筹码动能策略
+# pools/ — 池专属逻辑
 
-## Goal
-在不影响现有科技池（170只）的前提下，新增医药医疗股票池（50只），实现池独立的 regime_5d 计算、cgs 阈值校准、星级评分，并写入独立数据库。
+> ⚠️ **v2.9.1 起：池「配置」已全部迁至 `configs/`。本包只保留池专属「逻辑」。**
 
-## Design Decisions
-| 决策 | 选择 | 理由 |
+## 现状
+
+| 文件 | 职责 |
+|:--|:--|
+| `medical_momentum.py` | 医疗池专属 regime_5d 计算（独立于科技池，不混入科技股） |
+| `__init__.py` | 包入口 |
+
+## 配置去哪了
+
+| 池 | 权威配置 | 内容 |
 |:--|:--|:--|
-| 数据库 | **独立 medical.db** | 现有 18,885 行零变更 |
-| 引擎修改 | core.py 加 `_cgs_strong` 参数 | 最小侵入，默认值保证兼容 |
-| 动量计算 | 独立 medical_momentum.py | 不混入科技股 regime |
-| 配置 | config.toml 加 `[pools.medical]` | 不破坏现有 `[batch]` |
-| 目录 | `pools/` 独立目录 | 不干扰核心文件 |
+| 科技 | `configs/tech.py` | `CODES`（读 `config.toml[batch].stocks`）、`DB`、`CGS_STRONG=10`、`NAME` |
+| 医疗 | `configs/medical.py` | `CODES`（215 只，硬编码）、`DB`、`CGS_STRONG=10`、`REGIME_BASE=0`、`NAME` |
 
-## Files to Modify
-1. `core.py` — 新增 `_cgs_strong` 参数（默认 10），替换 3 处 cgs≥10 硬编码
-2. `config.toml` — 新增 `[pools.medical]` 配置
+**每个参数只有一处权威。** `core.py` 的医疗池星级分支不使用 `_cgs_strong`（仅科技池分支使用）。
 
-## Files to Create
-3. `pools/__init__.py` — 统一入口
-4. `pools/config_medical.py` — 医药池配置
-5. `pools/medical_momentum.py` — 医药池动量
-6. `pools/run_medical.py` — 每日扫描 + 报告
+## 历史沿革（含教训）
 
-## Acceptance Criteria
-| # | Criterion | Verification |
+本包最初（v2.0）设计为医疗池的**独立目录**，含 `config_medical.py`（配置）+ `run_medical.py`（扫描）。
+
+这带来了**三处配置口径不一致**：
+
+| 位置 | 曾写的 `cgs_strong` | 曾持有的 codes |
 |:--|:--|:--|
-| 1 | 科技池分析结果不变 | 对比改动前后 600522.SH 的 stars/pattern |
-| 2 | 医药池可独立扫描 | `python -m pools.run_medical` 输出报告 |
-| 3 | 医药池 regime 与科技池不同 | 同一交易日两池 regime 值不同 |
-| 4 | medical.db 行数 > 0 | 医药股分析后写入 |
+| `configs/medical.py` | 5 | — |
+| `pools/config_medical.py` | **10**（实际生效） | **215 只**（实际生效） |
+| `config.toml` `[pools.medical]` | 5 | 50 只（**已死**，无人读取） |
 
-## Tasks
-| # | Task | Verification |
-|:--|:--|:--|
-| 1 | core.py: 加 `_cgs_strong` 参数 + 替换硬编码 | 科技池分析结果不变 |
-| 2 | config.toml: 加 `[pools.medical]` | `toml.load` 可读 |
-| 3 | pools/config_medical.py | 导入不报错 |
-| 4 | pools/medical_momentum.py | 返回 50 只池均 |
-| 5 | pools/__init__.py | `analyze_for_pool()` 工作 |
-| 6 | pools/run_medical.py | 输出星级报告 |
-| 7 | 验证科技池不受影响 | core.py 改动前 vs 后 |
+其中 `config.toml` 那份是 v2.9.1 前一直存在的**死配置**：代码从不读它，但它看起来像一份正常的池配置——
+**一旦有人「整理配置」让代码去读它，医疗池会从 215 只塌成 50 只**。
 
-## Execution
-Execute tasks in order. After each: verify, mark complete, continue.
+**v2.9.1 已删除后两个入口**（`pools/config_medical.py` 与 `config.toml` 的 `[pools.medical]` 段），
+配置只留 `configs/medical.py` 一处，并在 `tests/test_static.py` 加了 4 项**正向防线**：
+
+- `test_cgs_strong_defined_only_in_configs` — `CGS_STRONG` 只允许在 `configs/` 定义
+- `test_medical_pool_config_is_authoritative` — `configs/medical.py` 五项齐备
+- `test_no_legacy_pool_config_entry` — `pools/config_medical.py` 不得复活
+- `test_config_toml_has_no_medical_pool_section` — `config.toml` 不得再有 `[pools.medical]`
+
+原始 v2.0 设计与实施记录见 `docs/analysis/20260629-medical-pool-design.md` 与
+`docs/analysis/20260629-medical-pool-implementation.md`（历史文档，未随重构更新）。

@@ -58,13 +58,16 @@
 
 ## 二、模块清单（20 个 / 3,852 行）
 
-### 配置层（⚠️ 结构不对称，见第九节）
+### 配置层（v2.9.1 已统一 ✅）
 | 位置 | 角色 |
 |:--|:--|
-| `configs/tech.py` | **科技池权威定义**：`CODES`（来自 `config.toml[batch]`）、`DB`、`CGS_STRONG=10` |
-| `configs/medical.py` | **医疗池转发层**：`CODES = pools.config_medical.MEDICAL_CODES`（统一 `configs.<pool>` 调用面） |
-| `pools/config_medical.py` | **医疗池权威定义**：`MEDICAL_CODES`、`CGS_STRONG`、`REGIME_BASE`、`DB_PATH` |
-| `pools/medical_momentum.py` | 医疗池专属动量（不混入科技池 regime） |
+| `configs/tech.py` | **科技池权威**：`CODES`（读 `config.toml[batch].stocks`）、`DB`、`CGS_STRONG=10`、`NAME` |
+| `configs/medical.py` | **医疗池权威**：`CODES`（215 只）、`DB`、`CGS_STRONG=10`、`REGIME_BASE=0`、`NAME` |
+| `pools/medical_momentum.py` | 医疗池专属动量逻辑（从 `configs.medical` 取 codes/regime_base） |
+
+**v2.9.1 之前**：医疗池配置曾有三个入口（`configs/medical.py`=5 / `pools/config_medical.py`=10 /
+`config.toml[pools.medical]`=5 且带 50 只错误 codes）。后两者已删除，
+`tests/test_static.py` 加 4 项正向防线防止复发。
 
 ### 数据层
 | 模块 | 行数 | 职责 |
@@ -215,7 +218,7 @@
 | 3 | 核心路径**禁止裸 except** | 裸 except 吞掉 `KeyboardInterrupt`；曾掩盖 5 天信号丢失 | — |
 | 4 | 回退枚举**限制 3 次** | 原最多 30 次，对"数据源无筹码"的日期空耗 API 配额，是频率超限放大器 | 极少数标的回退不足 |
 | 5 | 回测**默认跨周期两段** | 单一区间无法区分"结构性有效"与"特定行情" | 耗时翻倍 |
-| 6 | 每个参数**只有一处权威源**（`config.toml` / `pools/config_medical.py`） | 同一参数曾两处取值不同（5 vs 10），导致医疗池星级错判 | ⚠️ 两池权威位置不对称 |
+| 6 | 每个参数**只有一处权威源**，池配置统一在 `configs/` | 同一参数曾三处取值不同（5 / 10 / 5，且死配置带 50 只错误 codes），导致医疗池星级错判 | 已由 4 项静态测试守护 |
 | 7 | 密钥**只走环境变量** | config.toml 曾含明文 token（已清理 + 加测试防线） | — |
 
 ## 九、已知架构债务
@@ -224,7 +227,6 @@
 |:--:|:--|:--|
 | **P1** | `analyze()` 622 行、`format_full_report()` 386 行、`draw_chart()` 226 行 | 已拆分数据加载与规则；继续拆分须引入**上下文对象**（而非继续加函数参数） |
 | **P1** | 91 字段裸 dict 返回 | 已有 TypedDict 契约，但无运行时类型检查（可加 mypy） |
-| **P1** | 池配置**权威位置不对称** | 科技池权威在 `configs/tech.py`，医疗池权威在 `pools/config_medical.py`（`configs/medical.py` 仅为转发）。应统一到 `configs/`（或全留 `pools/`），消除双入口认知负担 |
 | **P1** | `raw_data.db` 1.6 GB 单文件 | 无归档/分区策略，备份迁移困难 |
 | **P2** | 日志仅 `run_daily` 使用 | 其他模块仍用 `print` |
 | **P2** | CI 未启用 | 待 token `workflow` scope |

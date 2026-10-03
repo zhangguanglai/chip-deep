@@ -51,7 +51,7 @@ def pool_codes(name):
     if name == 'tech':
         from configs.tech import CODES
         return list(CODES)
-    from pools.config_medical import MEDICAL_CODES
+    from configs.medical import CODES as MEDICAL_CODES
     return list(MEDICAL_CODES)
 
 
