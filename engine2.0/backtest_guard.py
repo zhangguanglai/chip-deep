@@ -201,6 +201,31 @@ def judge(r, verbose=True):
     return ok
 
 
+def split_segments(cal, spec, hold):
+    """按切分点把日历切成两段，返回 [(label, days), ...]；样本不足返回 None。
+
+    spec 支持三种写法（v1.3）：
+      'auto'     -> 交易日中点
+      'NN%'      -> 按交易日比例（如 '25%' / '50%' / '75%'），便于自动生成多切分点
+      'YYYYMMDD' -> 指定日期
+    两段各需 >= hold*3 个交易日，否则视为样本不足。
+    """
+    min_days = hold * 3
+    if spec.endswith('%'):
+        idx = int(len(cal) * float(spec[:-1]) / 100.0)
+    elif spec == 'auto':
+        idx = len(cal) // 2
+    else:
+        s1 = [d for d in cal if d < spec]
+        if len(s1) < min_days or len(cal) - len(s1) < min_days:
+            return None
+        return [('段1 <%s' % spec, s1), ('段2 >=%s' % spec, cal[len(s1):])]
+    if idx < min_days or len(cal) - idx < min_days:
+        return None
+    return [('段1 %s~%s' % (cal[0], cal[idx - 1]), cal[:idx]),
+            ('段2 %s~%s' % (cal[idx], cal[-1]), cal[idx:])]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--pool', default='tech', choices=['tech', 'medical'])
@@ -212,6 +237,10 @@ def main():
     ap.add_argument('--end', default=None)
     ap.add_argument('--split', nargs='?', const='auto', default='auto',
                     help="跨周期分段验证的分割日期 YYYYMMDD；默认 auto=按交易日中点自动切分")
+    ap.add_argument('--splits', default=None,
+                    help="多切分点稳健性矩阵（逗号分隔）。如 '20260101,20260601,auto' 或 "
+                         "'25%%,50%%,75%%'；单独写 'auto' 等价于 '25%%,50%%,75%%'。"
+                         "给出则启用矩阵模式（此时忽略 --split）")
     ap.add_argument('--no-split', action='store_true',
                     help='关闭分段，退化为单段（全样本）模式')
     ap.add_argument('--json', default=None, help='结果另存为 json')
@@ -221,42 +250,97 @@ def main():
     except Exception:
         pass
 
-    print('=== chip-deep 回测防伪门禁 v1.2 ===')
+    print('=== chip-deep 回测防伪门禁 v1.3 ===')
     print('池=%s | 开工日=%d | 随机对照=%d次 | 持有=%d日 | %s' % (
         args.pool, args.offsets, args.sims, args.hold, time.strftime('%Y-%m-%d %H:%M')))
     t0 = time.time()
     m = Market(args.pool, args.start, args.end)
 
-    # ── 分段（v1.2 默认开启：跨周期两段验证）─────────────────────────
-    # 单一时间区间的结论无法区分「结构性有效」与「特定行情」。默认把样本切成
-    # 两段**独立**验证，只有两段都 PASS 才算通过 —— 这样才能过滤掉只在某段
-    # 行情里成立的不稳定因子（实测: cgs∈[10,15)、仅 accumulate 都因此被证伪）。
-    min_days = args.hold * 3
-    if args.no_split:
-        segments = [('全样本', m.cal)]
-    elif args.split == 'auto':
-        mid = len(m.cal) // 2
-        if mid < min_days or len(m.cal) - mid < min_days:
-            segments = [('全样本(样本过短未分段)', m.cal)]
-        else:
-            segments = [('段1 %s~%s' % (m.cal[0], m.cal[mid - 1]), m.cal[:mid]),
-                        ('段2 %s~%s' % (m.cal[mid], m.cal[-1]), m.cal[mid:])]
-    else:
-        s1 = [d for d in m.cal if d < args.split]
-        s2 = [d for d in m.cal if d >= args.split]
-        if len(s1) < min_days or len(s2) < min_days:
-            segments = [('全样本(切分点两侧过短)', m.cal)]
-        else:
-            segments = [('段1 <%s' % args.split, s1), ('段2 >=%s' % args.split, s2)]
-
-    print('评估区间 %s~%s (%d 交易日) | 池 %d 只 | 分段: %s\n' % (
-        m.cal[0], m.cal[-1], len(m.cal), m.n_pool, ' | '.join(s[0] for s in segments)))
+    print('评估区间 %s~%s (%d 交易日) | 池 %d 只\n' % (
+        m.cal[0], m.cal[-1], len(m.cal), m.n_pool))
 
     strats = build_strategies()
     todo = [(k, f, l) for k, f, l in strats if (args.strategy is None or k == args.strategy)]
     if not todo:
         raise SystemExit('未知策略: %s' % args.strategy)
+    labels = {k: l for k, _, l in todo}
+    keys = [k for k, _, _ in todo if k != 'all_pool']
 
+    # ══ 模式 A：多切分点稳健性矩阵（--splits）══════════════════════════
+    # 单一切分点的结论不可信（实测: 自然年 2/14 PASS vs 中点 0/14）。
+    # 本模式对同一策略在多个切分点下重复验证，只有**全切分点**都通过才算稳健。
+    if args.splits:
+        specs = [s.strip() for s in args.splits.split(',') if s.strip()]
+        if specs == ['auto']:
+            specs = ['25%', '50%', '75%']
+        print('--- 多切分点稳健性复核：%d 个切分点 × %d 策略 ---' % (len(specs), len(todo)))
+        print('    规则：某策略在该切分点的两段都 PASS，该切分点才算通过\n')
+        grid = {}
+        for spec in specs:
+            segs = split_segments(m.cal, spec, args.hold)
+            if segs is None:
+                print('  [跳过] %-8s 样本不足（每段需 >= %d 交易日）' % (spec, args.hold * 3))
+                continue
+            print('  切分 %-8s 段1 %s~%s (%d日) | 段2 %s~%s (%d日)' % (
+                spec, segs[0][1][0], segs[0][1][-1], len(segs[0][1]),
+                segs[1][1][0], segs[1][1][-1], len(segs[1][1])))
+            row = {}
+            for k, f, l in todo:
+                if k == 'all_pool':
+                    row[k] = True
+                    continue
+                ok = True
+                for _, seg in segs:
+                    if not judge(evaluate(m, k, f, l, args.offsets, args.sims, args.hold, days=seg),
+                                 verbose=False):
+                        ok = False
+                        break          # 段1 即可否掉，省下后段时间
+                row[k] = ok
+            grid[spec] = row
+            print('           -> %s\n' % ' | '.join(
+                '%s %s' % (labels[k][:12], 'P' if row[k] else 'F') for k in keys))
+
+        cols = list(grid.keys())
+        print('--- 策略 × 切分点 稳健性矩阵 ---')
+        print('  %-22s%s  稳健' % ('策略', ''.join('%-9s' % c for c in cols)))
+        robust, ranked = [], []
+        for k in keys:
+            n = sum(1 for c in cols if grid[c][k])
+            ranked.append((n, labels[k]))
+            if n == len(cols):
+                robust.append(labels[k])
+            print('  %-22s%s  %d/%d' % (
+                labels[k],
+                ''.join('%-9s' % ('PASS' if grid[c][k] else 'FAIL') for c in cols), n, len(cols)))
+        print('\n--- 结论 ---')
+        if robust:
+            print('  ✅ 全切分点稳健（%d 个）：' % len(robust))
+            for l in robust:
+                print('     %s' % l)
+        else:
+            print('  ❌ 没有任何策略在所有 %d 个切分点下都稳健' % len(cols))
+            print('     按通过率排序（最接近稳健）：')
+            for n, l in sorted(ranked, reverse=True)[:4]:
+                print('     %d/%d  %s' % (n, len(cols), l))
+        if args.json:
+            import json
+            json.dump({'specs': cols, 'grid': grid, 'robust': robust},
+                      open(args.json, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+            print('  已存 %s' % args.json)
+        print('\n耗时 %.1fs | 退出码 %d (0=有全切分点稳健策略, 2=无)'
+              % (time.time() - t0, 0 if robust else 2))
+        return 0 if robust else 2
+
+    # ══ 模式 B：单切分（默认 --split）══════════════════════════════════
+    # 两段**独立**验证，只有两段都 PASS 才算通过 —— 过滤掉只在某段行情里
+    # 成立的不稳定因子（实测: cgs∈[10,15)、仅 accumulate 都因此被证伪）。
+    if args.no_split:
+        segments = [('全样本', m.cal)]
+    else:
+        segments = (split_segments(m.cal, args.split, args.hold)
+                    or [('全样本(样本不足未分段)', m.cal)])
+
+    print('分段: %s\n' % ' | '.join(s[0] for s in segments))
     print('--- 评估（每段 %d 个开工日 + %d 次随机对照）---' % (args.offsets, args.sims))
     out = []
     for k, f, l in todo:
