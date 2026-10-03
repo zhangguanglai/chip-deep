@@ -298,7 +298,14 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     _n = len(prices_sorted)
     p1 = prices_sorted[min(int(np.searchsorted(cumsum, 0.5)), _n - 1)]
     p99 = prices_sorted[min(int(np.searchsorted(cumsum, 99.0)), _n - 1)]
+    # 防御 (v2.9): 数据异常时 step 可能非有限值、p1 > p99 会让分箱退化为空，
+    # 随后 np.argmax(bp_now) 报 "attempt to get argmax of an empty sequence"。
+    # 这里抛出**明确原因**，便于诊断为数据问题而非代码问题。
+    if not np.isfinite(step) or step <= 0:
+        raise ValueError("筹码步长异常 step=%r (ts_code=%s)" % (step, ts_code))
     bins = np.arange(np.floor(p1/step)*step, np.ceil(p99/step)*step+step, step)
+    if len(bins) < 2:
+        raise ValueError("筹码分箱退化 p1=%r p99=%r step=%r (ts_code=%s)" % (p1, p99, step, ts_code))
     
     bp_map = {}
     for label, df in chips_data.items():
