@@ -96,7 +96,8 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     if _tc_key in analyze._tc_cache:
         td = analyze._tc_cache[_tc_key]
     else:
-        _cal_start = '20260101' if _today >= '20260101' else '20250101'
+        # 日历窗口须足够长（>=30 交易日），否则 d_all[-6] 等索引越界
+        _cal_start = '20250101'
         df_cal = pro.trade_cal(exchange='SSE', start_date=_cal_start, end_date=_today)
         td_all = sorted(df_cal[df_cal['is_open']==1]['cal_date'].tolist())
         # Take last trade_days that fall after the earliest available perf date
