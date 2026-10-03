@@ -70,7 +70,7 @@ def auto_detect_today():
             raw2.close()
             if daily2 >= 170:
                 return latest_cal
-    except:
+    except Exception:
         pass
     
     # Step 4: API unavailable — fall back to last complete date
@@ -493,7 +493,7 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
                 if _avg20 > 0:
                     _turnover_chg = round((_turnover_5d / _avg20 - 1) * 100, 1)
             _trdb.close()
-        except: pass
+        except Exception: pass
     
     # ======== CHIP MIGRATION SPEED ========
     peak_now_idx = int(np.argmax(bp_now)); peak_10d_idx = int(np.argmax(bp_10d))
@@ -516,7 +516,7 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
             _mr_date = d_today_str or _actual_d_today
             _mm = _market_momentum(target_date=_mr_date)
             _mr = _mm[0] if _mm and _mm[3] is not None else 0.0
-        except:
+        except Exception:
             _mr = 0.0
     
     # synergy removed: deprecated — no data support, display-only text'
@@ -756,7 +756,7 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
                     if _drop < -5:
                         _peak_fracture = True
                         _peak_fracture_pct = round(_drop, 1)
-    except:
+    except Exception:
         pass
     # os-based signal enhancement (v2.5)
     _os_tag = ""
@@ -872,7 +872,7 @@ def analyze_one(ts_code_input, trade_days=30, d_today_str=None, _preloaded=None,
                 d1d_sig = '反转↑' if d1>=3 else ('偏多' if d1>=1 else ('偏空' if d1==0 else '向下'))
                 r['fused_signal']=fs; r['fused_note']=fn
                 r['short_aux']={'vol_ratio':round(r.get('vol_ratio',0),2),'vol_signal':vol_sig,'struct_5d':s5,'d1_1d':d1,'d1_1d_signal':d1d_sig}
-            except: pass
+            except Exception: pass
             # grade removed: deprecated
             return r
     except Exception as e:

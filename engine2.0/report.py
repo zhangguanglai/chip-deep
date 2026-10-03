@@ -43,7 +43,7 @@ def _get_bt(pool_id, stars_int, horizon=5):
         fly.close()
         if r and r[0] >= 5:
             return {'n': r[0], 'acc': r[1], 'avg': r[2], 'ok': r[3], 'bad': r[4]}
-    except:
+    except Exception:
         pass
     return {'n':0,'acc':0,'avg':0,'ok':0,'bad':0}
 

@@ -108,7 +108,7 @@ class TushareLocalProvider:
             try:
                 self.daily(ts_code=code, start_date=start_date, end_date=end_date)
                 self.cyq_perf(ts_code=code, start_date=start_date, end_date=end_date)
-            except: pass
+            except Exception: pass
             if (i+1)%20==0: print(f'  daily+perf: {i+1}/{len(pool_codes)}')
             time.sleep(0.3)
         for i, code in enumerate(pool_codes):
@@ -120,5 +120,5 @@ class TushareLocalProvider:
                     n = db.execute('SELECT 1 FROM raw_chips WHERE ts_code=? AND trade_date=?', (code,td)).fetchone()
                     db.close()
                     if not n: self.cyq_chips(ts_code=code, trade_date=td); time.sleep(0.5)
-                except: pass
+                except Exception: pass
             if (i+1)%10==0: print(f'  chips: {i+1}/{len(pool_codes)}')

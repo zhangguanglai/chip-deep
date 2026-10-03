@@ -47,6 +47,26 @@ python backtest_guard.py --pool tech --strategy sig_4 --offsets 20 --sims 2000
 > 本项目曾用**单一调仓日历**评估组合表现，得出过 `+70%`、`+94%` 等结论 —— 事后发现同一策略只把调仓起点挪几天，结果能从 **−24.71% 变到 +70.08%**（标准差 33.6）。
 > **因此：任何组合层面的"累计收益/回撤"结论，必须先用 `backtest_guard.py` 过 20 个开工日 + 随机对照。** 未通过门禁的数字不得作为策略依据。
 
+## 测试与 CI
+
+```bash
+python engine2.0/tests/test_static.py      # 静态回归测试（仅标准库，<2s，无需数据/凭据）
+```
+
+| 项 | 说明 |
+|:--|:--|
+| `engine2.0/tests/test_static.py` | 9 项静态回归测试（标准库 + AST） |
+| `engine2.0/requirements.txt` | 运行依赖声明 |
+| `.github/workflows/ci.yml` | push / PR 自动跑 `compileall` + 静态测试 |
+
+**已建立的回归防线**：
+
+| 编号 | 防线 | 背景 |
+|:--|:--|:--|
+| P0-A | 包级导出符号必须真实存在（AST 校验） | 原 `__init__.py` 引用了 4 个不存在的符号 |
+| P0-B | 核心路径禁止裸 `except`；`run_daily` 必须收集分析错误 | `except: pass` 曾使 5 个交易日的信号**静默消失** |
+| P0-C | 池配置单一来源（`CGS_STRONG` 不得本地重复定义） | 同一参数曾在两处取不同值（5 vs 10） |
+
 ---
 
 ## 目录结构

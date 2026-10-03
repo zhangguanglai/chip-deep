@@ -58,24 +58,35 @@ def scan_pool(pool_name, target_date=None, do_report=False):
     db.commit()
     
     ok = 0; t0 = time.time(); results = []
+    errors = []   # (code, reason) —— 分析异常/返回 error 的标的，禁止静默丢弃
     for code in cfg.CODES:
         try:
             r = analyze_one(code, 30, d_today_str=target_date, _market_regime=reg,
                           _cgs_strong=cfg.CGS_STRONG, _pool_id=pool_name)
-            if r.get('error') or r.get('stars', 0) <= 0: continue
+            if r.get('error'):
+                errors.append((code, str(r['error'])[:90]))
+                continue
+            if r.get('stars', 0) <= 0: continue
             results.append(r)
             es = 0
             fresh = 1 if r.get('fresh_5') else 0
             db.execute('''INSERT INTO predictions(run_id,ts_code,T_day,price_T,D1,D1_dir,D1_5d,D1_1d,D7_label,wr,cgs,os,vol_ratio,stars,grade,grade_note,D1_pattern,D1_label,D1_intensity,D1_confidence,weight_avg,cgs_short,wr_delta_3d,created_at,regime_5d,d1_p_slope,d1_w_wide,d1_cgs_chip,fresh_5,D1_5d_pattern,cgs_tier,os_tag,turnover_today,turnover_5d,turnover_chg,boost_tag,struct_short,cap_short) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
               (f'{code}_{target_date}',code,target_date,r.get('price',0),r.get('D1',0),r.get('D1_dir',''),r.get('D1_5d',0),r.get('D1_1d',0),r.get('D7_label',''),r.get('wr',0),r.get('cgs',0)or 0,r.get('os',0),r.get('vol_ratio',0),r.get('stars',0),r.get('grade','')or pool_name,r.get('grade_note','')or '',r.get('D1_pattern',''),r.get('D1_label',''),r.get('D1_intensity',0),r.get('D1_confidence',''),r.get('weight_avg',0)or 0,r.get('cgs_short',0)or 0,r.get('wr_delta_3d',0)or 0,time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),reg,r.get('d1_p_slope',0)or 0,r.get('d1_w_wide',0)or 0,r.get('d1_cgs_chip',0)or 0,1 if r.get('fresh_5')else 0,r.get('D1_5d_pattern','')or '',r.get('cgs_tier','')or '',r.get('os_tag','')or '',r.get('turnover_today',0)or 0,r.get('turnover_5d',0)or 0,r.get('turnover_chg',0)or 0,r.get('boost_tag')or '',r.get('struct_short','')or '',r.get('cap_short',0)or 0))
             ok += 1
-        except: pass
+        except Exception as e:
+            errors.append((code, '%s: %s' % (type(e).__name__, str(e)[:70])))
         if ok % 50 == 0: db.commit()
     
     db.commit()
     elapsed = int(time.time()-t0)
     results.sort(key=lambda x: (-x.get('stars',0), -(x.get('cgs',0) or 0)))
     print(f"Saved: {ok} signals in {elapsed}s")
+    if errors:
+        print(f"  ⚠ {len(errors)}/{len(cfg.CODES)} 只分析失败（此前会被静默丢弃）:")
+        for c, e in errors[:5]:
+            print(f"    {c}: {e}")
+        if len(errors) > 5:
+            print(f"    ... 其余 {len(errors)-5} 条")
     
     for s in [5,4,3,2,1]:
         cnt = sum(1 for r in results if r.get('stars')==s)

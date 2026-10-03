@@ -7,7 +7,7 @@ def get_provider():
         try:
             from raw_data import TushareLocalProvider
             _provider = TushareLocalProvider()
-        except:
+        except Exception:
             import tushare as ts, os
             _provider = ts.pro_api(os.environ.get('TUSHARE_TOKEN', ''))
     return _provider

@@ -1,0 +1,12 @@
+# chip-deep engine2.0 运行依赖
+# 安装: pip install -r requirements.txt
+#
+# 注: tests/ 下的静态回归测试**仅依赖标准库**，不需要本文件即可运行。
+
+tushare>=1.4.0        # 数据源（daily / cyq_chips / cyq_perf / daily_basic / trade_cal）
+pandas>=2.0.0         # tushare 返回 DataFrame，核心计算依赖
+numpy>=1.24.0         # 筹码分箱 / 直方图（core.analyze）
+toml>=0.10.2          # config.toml 读取（configs/tech.py）
+matplotlib>=3.7.0     # price_trend_chart.py / chip_chart.py
+requests>=2.31.0      # intraday.py 实时行情
+python-dateutil>=2.8.0
