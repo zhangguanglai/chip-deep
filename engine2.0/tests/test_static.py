@@ -220,5 +220,37 @@ class TestNoRelativeDataPaths(unittest.TestCase):
         self.assertEqual(bad, [], "存在相对路径 data/ 字面量:\n  " + "\n  ".join(bad))
 
 
+class TestNoSecretsInConfig(unittest.TestCase):
+    """禁止密钥明文进入仓库配置。
+
+    背景: config.toml 曾含明文 Tushare token（且代码实际读环境变量，该值从未被使用），
+    随首次提交进入 git 历史 —— 工作区已于 v2.9 清理，但仍需防止再次发生。
+    """
+
+    SECRET_KEYS = ("token", "secret", "password", "passwd", "api_key", "apikey", "access_key")
+
+    def _iter_configs(self):
+        for dirpath, dirnames, filenames in os.walk(ROOT):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+            for fn in filenames:
+                if fn.endswith((".toml", ".ini", ".cfg")) or fn in ("config.json", "secrets.json"):
+                    yield os.path.join(dirpath, fn)
+
+    def test_no_plaintext_secret_in_configs(self):
+        bad = []
+        for p in self._iter_configs():
+            rel = os.path.relpath(p, ROOT).replace(os.sep, "/")
+            with open(p, encoding="utf-8") as fh:
+                for i, line in enumerate(fh, 1):
+                    s = line.strip()
+                    if s.startswith("#") or "=" not in s:
+                        continue
+                    key = s.split("=", 1)[0].strip().lower()
+                    val = s.split("=", 1)[1].split("#", 1)[0].strip().strip('"').strip("'")
+                    if any(k in key for k in self.SECRET_KEYS) and val:
+                        bad.append("%s:%d  %s = <非空值>" % (rel, i, key))
+        self.assertEqual(bad, [], "配置中存在明文密钥:\n  " + "\n  ".join(bad))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

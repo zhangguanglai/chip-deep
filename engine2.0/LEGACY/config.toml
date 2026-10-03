@@ -3,7 +3,7 @@ version = "v8.3.4"
 data_dir = "data"
 
 [tushare]
-token = "${TUSHARE_TOKEN}"
+token = ""   # v2.9: 明文值已从仓库移除；运行时读环境变量 TUSHARE_TOKEN（原值已进入 git 历史，请在 Tushare 侧轮换）
 endpoint = "http://api.waditu.com"
 max_retries = 3
 retry_backoff = [ 1, 4, 16,]

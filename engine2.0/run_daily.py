@@ -12,7 +12,10 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 from core import analyze_one
 from db_writer import insert_signal, delete_day
+from log_setup import get_logger
 from market_momentum import _market_momentum
+
+log = get_logger(__name__)
 
 def load_pool(name):
     if name == "tech":
@@ -80,11 +83,11 @@ def scan_pool(pool_name, target_date=None, do_report=False):
     results.sort(key=lambda x: (-x.get('stars',0), -(x.get('cgs',0) or 0)))
     print(f"Saved: {ok} signals in {elapsed}s")
     if errors:
-        print(f"  ⚠ {len(errors)}/{len(cfg.CODES)} 只分析失败（此前会被静默丢弃）:")
+        log.warning("%d/%d 只分析失败（此前会被静默丢弃）:", len(errors), len(cfg.CODES))
         for c, e in errors[:5]:
-            print(f"    {c}: {e}")
+            log.warning("  %s: %s", c, e)
         if len(errors) > 5:
-            print(f"    ... 其余 {len(errors)-5} 条")
+            log.warning("  ... 其余 %d 条", len(errors) - 5)
     
     for s in [5,4,3,2,1]:
         cnt = sum(1 for r in results if r.get('stars')==s)
