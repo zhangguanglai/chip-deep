@@ -133,6 +133,120 @@ def base_stars(pool_id, pattern, mr, cgs, wr, wr_delta_3d, cgs_strong=10):
     return 0
 
 
+def _load_market_data(ts_code, td, d_today, d_30d, d_today_str, _provider, _preloaded):
+    """加载 daily / cyq_perf / stock_basic 并构建查询字典（v2.9 从 analyze() 提取）
+
+    返回
+    ----
+    (df_daily, close_30d_max, close_map, high_map, vol_map,
+     df_perf, perf_map, name, market_type, total_share)
+    """
+    if _preloaded and 'daily' in _preloaded and ts_code in _preloaded['daily']:
+        df_daily = _preloaded['daily'][ts_code]
+        df_daily = df_daily[(df_daily['trade_date'] >= d_30d) & (df_daily['trade_date'] <= d_today)].sort_values('trade_date')
+    else:
+        df_daily = _provider.daily(ts_code=ts_code, start_date=d_30d, end_date=d_today).sort_values('trade_date')
+    # v1.0.0: daily data validation
+    actual_dates = df_daily['trade_date'].tolist()
+    if actual_dates:
+        _actual_last = actual_dates[-1]
+        if d_today_str is None:
+            # Auto mode: keep d_today from auto_detect, don't let spillover change it
+            if _actual_last > d_today:
+                _actual_last = d_today
+        else:
+            # Historical mode: refuse if no data for requested date
+            if _actual_last < d_today:
+                raise ValueError('No daily data for %s, latest available is %s' % (d_today, _actual_last))
+    # Filter to requested window (guard against Tushare spillover, v8.3.9)
+    df_daily = df_daily[df_daily['trade_date'] <= d_today]
+    close_30d_max = df_daily['close'].max()
+    close_map = dict(zip(df_daily['trade_date'], df_daily['close']))
+    high_map = dict(zip(df_daily['trade_date'], df_daily['high']))
+    vol_map = dict(zip(df_daily['trade_date'], df_daily['vol']))
+
+    if _preloaded and 'perf' in _preloaded and ts_code in _preloaded['perf']:
+        df_perf = _preloaded['perf'][ts_code]
+        df_perf = df_perf[(df_perf['trade_date'] >= d_30d) & (df_perf['trade_date'] <= d_today)].sort_values('trade_date')
+    else:
+        df_perf = _provider.cyq_perf(ts_code=ts_code, start_date=d_30d, end_date=d_today).sort_values('trade_date')
+    perf_map = {}
+    for _, r in df_perf.iterrows():
+        perf_map[r['trade_date']] = dict(weight_avg=r['weight_avg'], winner_rate=r['winner_rate'])
+
+    if _preloaded and 'basic' in _preloaded and ts_code in _preloaded['basic']:
+        df_basic = _preloaded['basic'][ts_code]
+    else:
+        df_basic = _provider.stock_basic(ts_code=ts_code, fields='ts_code,name,market,list_date,total_share')
+    if df_basic is None or len(df_basic) == 0:
+        raise ValueError("stock_basic returned empty for %s" % ts_code)
+    name = df_basic.iloc[0]['name']
+    market_type = df_basic.iloc[0]['market']
+    total_share = float(df_basic.iloc[0].get('total_share', 0)) if len(df_basic) > 0 else 0
+
+    return (df_daily, close_30d_max, close_map, high_map, vol_map,
+            df_perf, perf_map, name, market_type, total_share)
+
+
+def _load_chips(ts_code, td, _provider):
+    """加载最近 11 个交易日的筹码分布，含「回退到前一交易日」逻辑（v2.9 提取）
+
+    返回 (d_all, chip_dates, chips_data)
+    """
+    d_all = td[-11:]
+    chip_dates = {str(i): d_all[i] for i in range(len(d_all))}
+    chip_dates.update({'10d': d_all[0], 'D4': d_all[-6], 'D3': d_all[-5],
+                       'D2': d_all[-4], 'D1': d_all[-3], 'TD': d_all[-1]})
+    chips_data = {}
+    for label, d in chip_dates.items():
+        chips_data[label] = _provider.cyq_chips(ts_code=ts_code, trade_date=d)
+        if len(chips_data[label]) == 0:
+            # Fall back: try previous trading day
+            for fallback_d in reversed(td[:td.index(d)]):
+                f = _provider.cyq_chips(ts_code=ts_code, trade_date=fallback_d)
+                if len(f) > 0:
+                    chips_data[label] = f
+                    break
+    return d_all, chip_dates, chips_data
+
+
+def _read_turnover(ts_code, td):
+    """读取近 5 / 20 日换手率（v2.9 提取）
+
+    这是 analyze() 中**唯一含数据库 IO 的辅助段**，隔离后 analyze() 只做计算。
+    数据不足或读取异常时返回 (0, 0, 0.0) —— 与提取前行为一致（换手率是辅助字段，
+    缺失时不阻断主流程）。
+    """
+    turnover_5d = 0
+    turnover_today = 0
+    turnover_chg = 0.0
+    if len(td) >= 5:
+        try:
+            trdb = __import__('sqlite3').connect(
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'raw_data.db'))
+            _qd = ','.join(['?'] * 5)
+            _tr = [r[0] for r in trdb.execute(
+                'SELECT turnover_rate FROM raw_turnover WHERE ts_code=? AND trade_date IN (' + _qd + ')',
+                [ts_code] + td[-5:]).fetchall() if r[0] is not None]
+            if len(_tr) >= 3:
+                turnover_5d = sum(_tr) / len(_tr)
+            if _tr:
+                turnover_today = _tr[-1]
+            # 5d avg vs 20d avg change
+            _qd20 = ','.join(['?'] * 20)
+            _tr20 = [r[0] for r in trdb.execute(
+                'SELECT turnover_rate FROM raw_turnover WHERE ts_code=? AND trade_date IN (' + _qd20 + ')',
+                [ts_code] + td[-20:]).fetchall() if r[0] is not None]
+            if len(_tr20) >= 10 and len(_tr) >= 3:
+                _avg20 = sum(_tr20) / len(_tr20)
+                if _avg20 > 0:
+                    turnover_chg = round((turnover_5d / _avg20 - 1) * 100, 1)
+            trdb.close()
+        except Exception:                     # noqa: BLE001 - 换手率为辅助字段，缺失不阻断
+            pass
+    return turnover_5d, turnover_today, turnover_chg
+
+
 def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_regime=None, _cgs_strong=10, _pool_id="tech"):
     import datetime
     if d_today_str:
@@ -162,67 +276,11 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     d_10d = td[-11] if len(td)>10 else td[0]; d_3d = td[-4] if len(td)>4 else td[0]
     d_30d = td[0]
     
-    if _preloaded and 'daily' in _preloaded and ts_code in _preloaded['daily']:
-        df_daily = _preloaded['daily'][ts_code]
-        df_daily = df_daily[(df_daily['trade_date'] >= d_30d) & (df_daily['trade_date'] <= d_today)].sort_values('trade_date')
-    else:
-        df_daily = _provider.daily(ts_code=ts_code, start_date=d_30d, end_date=d_today).sort_values('trade_date')
-    # v1.0.0: daily data validation
-    actual_dates = df_daily['trade_date'].tolist()
-    if actual_dates:
-        _actual_last = actual_dates[-1]
-        if d_today_str is None:
-            # Auto mode: keep d_today from auto_detect, don't let spillover change it
-            if _actual_last > d_today:
-                _actual_last = d_today
-        else:
-            # Historical mode: refuse if no data for requested date
-            if _actual_last < d_today:
-                raise ValueError(f'No daily data for {d_today}, latest available is {_actual_last}')
-        d_d1 = td[-2] if len(td) > 1 else d_today
-        d_d2 = td[-3] if len(td) > 2 else d_d1
-        d_d3 = td[-4] if len(td) > 3 else d_d2
-        d_d4 = td[-5] if len(td) > 4 else d_d3
-        d_10d = td[-11] if len(td) > 10 else td[0]
-        d_30d = td[0]
-    # Filter to requested window (guard against Tushare spillover, v8.3.9)
-    df_daily = df_daily[df_daily['trade_date'] <= d_today]
-    close_30d_max = df_daily['close'].max()
-    close_map = dict(zip(df_daily['trade_date'], df_daily['close']))
-    high_map = dict(zip(df_daily['trade_date'], df_daily['high']))
-    vol_map = dict(zip(df_daily['trade_date'], df_daily['vol']))
-    
-    if _preloaded and 'perf' in _preloaded and ts_code in _preloaded['perf']:
-        df_perf = _preloaded['perf'][ts_code]
-        df_perf = df_perf[(df_perf['trade_date'] >= d_30d) & (df_perf['trade_date'] <= d_today)].sort_values('trade_date')
-    else:
-        df_perf = _provider.cyq_perf(ts_code=ts_code, start_date=d_30d, end_date=d_today).sort_values('trade_date')
-    perf_map = {}
-    for _, r in df_perf.iterrows():
-        perf_map[r['trade_date']] = dict(weight_avg=r['weight_avg'], winner_rate=r['winner_rate'])
-    
-    if _preloaded and 'basic' in _preloaded and ts_code in _preloaded['basic']:
-        df_basic = _preloaded['basic'][ts_code]
-    else:
-        df_basic = _provider.stock_basic(ts_code=ts_code, fields='ts_code,name,market,list_date,total_share')
-    if df_basic is None or len(df_basic) == 0:
-        raise ValueError(f"stock_basic returned empty for {ts_code}")
-    name = df_basic.iloc[0]['name']; market_type = df_basic.iloc[0]['market']
-    total_share = float(df_basic.iloc[0].get('total_share', 0)) if df_basic is not None and len(df_basic) > 0 else 0
-    
-    d_all = td[-11:]
-    chip_dates = {str(i): d_all[i] for i in range(len(d_all))}
-    chip_dates.update({'10d': d_all[0], 'D4': d_all[-6], 'D3': d_all[-5], 'D2': d_all[-4], 'D1': d_all[-3], 'TD': d_all[-1]})
-    chips_data = {}
-    for label, d in chip_dates.items():
-        chips_data[label] = _provider.cyq_chips(ts_code=ts_code, trade_date=d)
-        if len(chips_data[label]) == 0:
-            # Fall back: try previous trading day
-            for fallback_d in reversed(td[:td.index(d)]):
-                f = _provider.cyq_chips(ts_code=ts_code, trade_date=fallback_d)
-                if len(f) > 0:
-                    chips_data[label] = f
-                    break
+    (df_daily, close_30d_max, close_map, high_map, vol_map,
+     df_perf, perf_map, name, market_type, total_share) = _load_market_data(
+        ts_code, td, d_today, d_30d, d_today_str, _provider, _preloaded)
+
+    d_all, chip_dates, chips_data = _load_chips(ts_code, td, _provider)
     
     # Bins from today's chips only
     today_chips = chips_data[sorted(chips_data.keys())[-1]]
@@ -525,28 +583,8 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     vol_20d = np.mean([vol_map[d] for d in td[-20:] if d in vol_map])
     vol_ratio = vol_5d/vol_20d if vol_20d>0 else 1.0
     D8_score = 0.25 if not mig_up else (0.5 if vol_ratio>C['vol_surge'] else (0.25 if vol_ratio>C['vol_normal'] else 0))
-    # Turnover 5-day avg
-    _turnover_5d = 0
-    _turnover_today = 0
-    _turnover_chg = 0.0
-    if len(td) >= 5:
-        try:
-            _trdb = __import__('sqlite3').connect(
-                os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'raw_data.db'))
-            _qd = ','.join(['?']*5)
-            _tr = [r[0] for r in _trdb.execute('SELECT turnover_rate FROM raw_turnover WHERE ts_code=? AND trade_date IN (' + _qd + ')', [ts_code] + td[-5:]).fetchall() if r[0] is not None]
-            if len(_tr) >= 3: _turnover_5d = sum(_tr) / len(_tr)
-            if _tr:
-                _turnover_today = _tr[-1]  # latest day turnover
-            # 5d avg vs 20d avg change
-            _qd20 = ','.join(['?']*20)
-            _tr20 = [r[0] for r in _trdb.execute('SELECT turnover_rate FROM raw_turnover WHERE ts_code=? AND trade_date IN (' + _qd20 + ')', [ts_code] + td[-20:]).fetchall() if r[0] is not None]
-            if len(_tr20) >= 10 and len(_tr) >= 3:
-                _avg20 = sum(_tr20) / len(_tr20)
-                if _avg20 > 0:
-                    _turnover_chg = round((_turnover_5d / _avg20 - 1) * 100, 1)
-            _trdb.close()
-        except Exception: pass
+    # Turnover 5-day avg（DB IO 已隔离到 _read_turnover）
+    _turnover_5d, _turnover_today, _turnover_chg = _read_turnover(ts_code, td)
     
     # ======== CHIP MIGRATION SPEED ========
     peak_now_idx = int(np.argmax(bp_now)); peak_10d_idx = int(np.argmax(bp_10d))
