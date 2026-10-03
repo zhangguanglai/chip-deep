@@ -15,6 +15,8 @@
 """
 import time
 
+from models import SignalResult
+
 # 写入 predictions 的列清单（顺序即 VALUES 顺序；与 schema 的 52 列相比，
 # 其余列由其他路径/回填脚本维护，例如 correct5/chg5/correct10/chg10/data_flag）
 COLUMNS = [
@@ -30,7 +32,7 @@ SQL_INSERT_OR_REPLACE = "INSERT OR REPLACE INTO predictions(%s) VALUES(%s)" % (
     ",".join(COLUMNS), ",".join(["?"] * len(COLUMNS)))
 
 
-def to_row(code, day, r, regime, pool_name):
+def to_row(code, day, r: SignalResult, regime, pool_name):
     """把 analyze_one() 的返回 dict 映射为与 COLUMNS 对齐的取值元组。"""
     return (
         "%s_%s" % (code, day), code, day,
@@ -49,7 +51,7 @@ def to_row(code, day, r, regime, pool_name):
     )
 
 
-def insert_signal(db, code, day, r, regime, pool_name):
+def insert_signal(db, code, day, r: SignalResult, regime, pool_name):
     """写入一条信号记录（幂等：按 run_id 主键 REPLACE）。"""
     db.execute(SQL_INSERT_OR_REPLACE, to_row(code, day, r, regime, pool_name))
 

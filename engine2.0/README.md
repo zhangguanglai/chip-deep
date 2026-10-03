@@ -50,16 +50,19 @@ python backtest_guard.py --pool tech --strategy sig_4 --offsets 20 --sims 2000
 ## 测试与 CI
 
 ```bash
-python engine2.0/tests/test_static.py       # 静态回归（11 项，仅标准库，<2s）
+python engine2.0/tests/test_static.py       # 静态回归（12 项，仅标准库，<2s）
 python engine2.0/tests/test_star_rules.py   # 星级规则矩阵（20 项，纯函数）
+python engine2.0/tests/test_contract.py     # 返回值契约（5 项，静态部分 CI 可跑）
 python engine2.0/tests/test_golden.py       # 端到端黄金回归（需 data/*.db）
 ```
 
 | 项 | 说明 |
 |:--|:--|
-| `tests/test_static.py` | 静态回归：符号存在性 / 裸 except / 配置单一来源 / schema / 相对路径禁令 |
+| `tests/test_static.py` | 静态回归：符号存在性 / 裸 except / 配置单一来源 / schema / **相对路径禁令** / **密钥禁令** |
 | `tests/test_star_rules.py` | `core.base_stars()` 规则矩阵 —— 策略核心规则可被独立测试 |
+| `tests/test_contract.py` | **返回值契约**：返回字段 ⊆ `models.SignalResult` 声明（双向），必备字段齐全 |
 | `tests/test_golden.py` | `analyze_one` 输出必须与 `tests/golden_baseline.json` 逐字段一致 —— **重构安全网** |
+| `models.py` | `SignalResult` 契约（90 字段 TypedDict）+ `REQUIRED_FIELDS` |
 | `requirements.txt` | 运行依赖声明 |
 | `.github/workflows/ci.yml` | push / PR 自动跑 `compileall` + 静态测试 |
 
@@ -71,6 +74,8 @@ python engine2.0/tests/test_golden.py       # 端到端黄金回归（需 data/*
 | P0-B | 全项目禁止裸 `except`；`run_daily` 必须收集分析错误 | `except: pass` 曾使 5 个交易日的信号**静默消失** |
 | P0-C | 池配置单一来源（`CGS_STRONG` 不得本地重复定义） | 同一参数曾在两处取不同值（5 vs 10） |
 | P1 | 禁止相对路径访问 `data/`（须 `os.path.join(__file__, ...)`） | 相对路径使 `turnover_today` 从非项目目录运行时**静默变 0** |
+| P1 | 禁止配置中出现明文密钥 | `config.toml` 曾含明文 Tushare token（且从未被读取） |
+| P1 | 返回值字段必须与 `SignalResult` 契约一致 | 90 字段巨型 dict 曾无任何契约约束 |
 | P1 | 所有组合层结论必须过 `backtest_guard.py` | 单一调仓日历曾产出从 −24.7% 到 +70.1% 的"结论" |
 
 ---

@@ -6,6 +6,7 @@ from datetime import datetime as _dt
 
 # compute_grade removed: grade system deprecated
 from chip_momentum import analyze_chip_momentum
+from models import SignalResult
 
 VERSION = "v1.0.0"
 try:
@@ -247,7 +248,7 @@ def _read_turnover(ts_code, td):
     return turnover_5d, turnover_today, turnover_chg
 
 
-def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_regime=None, _cgs_strong=10, _pool_id="tech"):
+def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_regime=None, _cgs_strong=10, _pool_id="tech") -> SignalResult:
     import datetime
     if d_today_str:
         _today = d_today_str
@@ -892,7 +893,7 @@ def get_struct_direction(struct, stars=None):
     if base == 'up' and stars is not None and stars <= 3:
         return 'none'
     return base
-def analyze_one(ts_code_input, trade_days=30, d_today_str=None, _preloaded=None, _market_regime=None, _cgs_strong=10, _pool_id="tech"):
+def analyze_one(ts_code_input, trade_days=30, d_today_str=None, _preloaded=None, _market_regime=None, _cgs_strong=10, _pool_id="tech") -> SignalResult:
     """Wrapper around analyze() for CLI and batch use. Returns full dict with fused signal."""
     ts_code = ts_code_input
     if '.SH' not in ts_code and '.SZ' not in ts_code and '.BJ' not in ts_code:
