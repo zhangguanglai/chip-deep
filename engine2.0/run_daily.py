@@ -35,6 +35,29 @@ def get_regime(pool_name, target_date):
         mm = _market_momentum(target_date=target_date)
         return mm[0] if mm else 0
 
+def _analyze_with_retry(code, target_date, reg, cfg, pool_name, retries=2):
+    """分析单只标的，失败时重试 —— 应对 Tushare 频率波动等**瞬时故障**。
+
+    返回 (result, error_message)：error_message 非空表示最终失败。
+
+    背景: 频率超限 / 连接重置等瞬时错误会让该标的当天**静默缺失**。
+    实测重扫同一天会因这类波动产生 4/171 的丢失（数据退化），故需重试。
+    """
+    last = None
+    for attempt in range(retries):
+        try:
+            r = analyze_one(code, 30, d_today_str=target_date, _market_regime=reg,
+                            _cgs_strong=cfg.CGS_STRONG, _pool_id=pool_name)
+            if not r.get('error'):
+                return r, None
+            last = str(r['error'])[:90]
+        except Exception as e:
+            last = '%s: %s' % (type(e).__name__, str(e)[:70])
+        if attempt < retries - 1:
+            time.sleep(0.6)          # 给速率限制留恢复窗口
+    return None, last
+
+
 def scan_pool(pool_name, target_date=None, do_report=False):
     if target_date is None:
         from core import auto_detect_today
@@ -64,18 +87,15 @@ def scan_pool(pool_name, target_date=None, do_report=False):
     ok = 0; t0 = time.time(); results = []
     errors = []   # (code, reason) —— 分析异常/返回 error 的标的，禁止静默丢弃
     for code in cfg.CODES:
-        try:
-            r = analyze_one(code, 30, d_today_str=target_date, _market_regime=reg,
-                          _cgs_strong=cfg.CGS_STRONG, _pool_id=pool_name)
-            if r.get('error'):
-                errors.append((code, str(r['error'])[:90]))
-                continue
-            if r.get('stars', 0) <= 0: continue
-            results.append(r)
-            insert_signal(db, code, target_date, r, reg, pool_name)
-            ok += 1
-        except Exception as e:
-            errors.append((code, '%s: %s' % (type(e).__name__, str(e)[:70])))
+        r, err = _analyze_with_retry(code, target_date, reg, cfg, pool_name)
+        if err:
+            errors.append((code, err))
+            continue
+        if r.get('stars', 0) <= 0:
+            continue
+        results.append(r)
+        insert_signal(db, code, target_date, r, reg, pool_name)
+        ok += 1
         if ok % 50 == 0: db.commit()
     
     db.commit()

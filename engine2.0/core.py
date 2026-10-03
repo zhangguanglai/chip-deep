@@ -292,8 +292,12 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     step = round(3 * native_step, 2)
     pcts_sorted = today_chips['percent'].values[np.argsort(today_chips['price'].values)]
     cumsum = np.cumsum(pcts_sorted)
-    p1 = prices_sorted[np.searchsorted(cumsum, 0.5)]
-    p99 = prices_sorted[np.searchsorted(cumsum, 99.0)]
+    # 防御 (v2.9): 部分标的的筹码 percent 总和可能 < 99（数据不完整），
+    # 此时 np.searchsorted 会返回 len(prices_sorted) 导致索引越界
+    # （曾报 "index 96 is out of bounds for axis 0 with size 96" 并被静默吞掉）
+    _n = len(prices_sorted)
+    p1 = prices_sorted[min(int(np.searchsorted(cumsum, 0.5)), _n - 1)]
+    p99 = prices_sorted[min(int(np.searchsorted(cumsum, 99.0)), _n - 1)]
     bins = np.arange(np.floor(p1/step)*step, np.ceil(p99/step)*step+step, step)
     
     bp_map = {}
