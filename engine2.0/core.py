@@ -189,8 +189,14 @@ def _load_market_data(ts_code, td, d_today, d_30d, d_today_str, _provider, _prel
             df_perf, perf_map, name, market_type, total_share)
 
 
+# 筹码回退时最多尝试的前序交易日数（v2.9）
+# 原实现一路枚举到窗口起点（最多 30 个日期），对"数据源本就没有筹码"的日期
+# 会产生大量必然失败的 API 调用，是 cyq_chips 频率超限的主要放大器。
+_MAX_CHIP_FALLBACK = 3
+
+
 def _load_chips(ts_code, td, _provider):
-    """加载最近 11 个交易日的筹码分布，含「回退到前一交易日」逻辑（v2.9 提取）
+    """加载最近 11 个交易日的筹码分布，含「回退到前序交易日」逻辑（v2.9 提取）
 
     返回 (d_all, chip_dates, chips_data)
     """
@@ -202,8 +208,12 @@ def _load_chips(ts_code, td, _provider):
     for label, d in chip_dates.items():
         chips_data[label] = _provider.cyq_chips(ts_code=ts_code, trade_date=d)
         if len(chips_data[label]) == 0:
-            # Fall back: try previous trading day
-            for fallback_d in reversed(td[:td.index(d)]):
+            # Fall back: 回退到最近的**前序交易日**取筹码。
+            # 限制回退次数 (v2.9): 原实现会一路枚举到窗口起点（最多 30 个日期）。
+            # 对「数据源本就没有该标的筹码」的日期，这些调用永远返回空，
+            # 却会真实消耗 Tushare 调用配额 —— 实测是 cyq_chips 频率超限的主要放大器
+            # （表现为部分标的反复失败，回填时每天丢 5~10 只）。
+            for fallback_d in list(reversed(td[:td.index(d)]))[:_MAX_CHIP_FALLBACK]:
                 f = _provider.cyq_chips(ts_code=ts_code, trade_date=fallback_d)
                 if len(f) > 0:
                     chips_data[label] = f
