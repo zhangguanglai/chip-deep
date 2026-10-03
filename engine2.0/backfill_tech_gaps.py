@@ -76,6 +76,8 @@ def backfill():
                     elif c == 'turnover_today': _m[c] = r.get('turnover_today', 0) or 0
                     elif c == 'turnover_5d': _m[c] = r.get('turnover_5d', 0) or 0
                     elif c == 'turnover_chg': _m[c] = r.get('turnover_chg', 0) or 0
+                    elif c == 'struct_short': _m[c] = r.get('struct_short', '') or ''
+                    elif c == 'cap_short': _m[c] = r.get('cap_short', 0) or 0
                 ph = ','.join(['?'] * len(cols))
                 tech.execute(f'INSERT OR REPLACE INTO predictions({",".join(cols)}) VALUES({ph})', [_m[c] for c in cols])
                 day_ok += 1

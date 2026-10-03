@@ -17,3 +17,6 @@ engine2.0/data/*.db
 backup/
 backup_baseline/
 archived/
+
+# 工具产物
+.reasonix/

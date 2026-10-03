@@ -58,10 +58,16 @@ def generate(target_date, pool="tech"):
     regime_str = "熊市" if regime_val < 0 else "牛市"
     
     # Header
+    if pool == 'medical':
+        from configs.medical import CODES as _POOL_CODES
+        pool_label, pool_db = "医疗池", "medical.db"
+    else:
+        from configs.tech import CODES as _POOL_CODES
+        pool_label, pool_db = "科技池", "tech.db"
     L = []
-    L.append(f"# chip-deep 科技池 批量分析报告")
+    L.append(f"# chip-deep {pool_label} 批量分析报告")
     L.append(f"")
-    L.append(f"**日期**: {target_date} | **市场**: {regime_str} {regime_val:+.2f}% | **标的池**: 171只")
+    L.append(f"**日期**: {target_date} | **市场**: {regime_str} {regime_val:+.2f}% | **标的池**: {len(_POOL_CODES)}只")
     
     star_counts = {s: sum(1 for r in results if r.get('stars')==s) for s in [5,4,3,2,1]}
     L.append(f"**有信号**: {len(results)}只{(' / 原始'+str(raw_total)+'只') if crowded else ''} | " + " | ".join(f"**{s}★**: {star_counts.get(s,0)}只" for s in [5,4,3,2,1]))
@@ -86,7 +92,7 @@ def generate(target_date, pool="tech"):
     for s in [5,4,3,2,1]:
         b = bt_rows.get(s, {})
         if b:
-            L.append(f"| {s}★ | {b['n']} | {b['acc']}% | {b['ev']:+.2f}% | {b['ratio']} | +{str(int(b["kelly"]))}% | {ops[s]} |")
+            L.append(f"| {s}★ | {b['n']} | {b['acc']}% | {b['ev']:+.2f}% | {b['ratio']} | {round(b['kelly']) or 0:+d}% | {ops[s]} |")
     L.append(f"")
     L.append(f"---")
     
@@ -113,7 +119,7 @@ def generate(target_date, pool="tech"):
             t5_acc = str(b.get('acc','-'))
             ev = format(b.get('ev', 0), '+.2f')
             ratio = str(b.get('ratio', '-'))
-            kelly = f"+{str(int(b.get("kelly",0)))}"
+            kelly = "%+d" % (round(b.get('kelly', 0)) or 0)
             
             # Warnings
             warns = []
@@ -131,7 +137,7 @@ def generate(target_date, pool="tech"):
         L.append(f"")
     
     L.append(f"---")
-    L.append(f"*EV/笔 = 平均收益率 | Kelly = 理论仓位 | 数据源: tech.db 实时查询*")
+    L.append(f"*EV/笔 = 平均收益率 | Kelly = 理论仓位 | 数据源: {pool_db} 实时查询*")
     
     # Write
     path = f"batch_report_{target_date}.md"

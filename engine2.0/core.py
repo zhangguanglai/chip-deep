@@ -96,7 +96,8 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     if _tc_key in analyze._tc_cache:
         td = analyze._tc_cache[_tc_key]
     else:
-        df_cal = pro.trade_cal(exchange='SSE', start_date='20260101', end_date=_today)
+        _cal_start = '20260101' if _today >= '20260101' else '20250101'
+        df_cal = pro.trade_cal(exchange='SSE', start_date=_cal_start, end_date=_today)
         td_all = sorted(df_cal[df_cal['is_open']==1]['cal_date'].tolist())
         # Take last trade_days that fall after the earliest available perf date
         td = td_all[-trade_days:] if len(td_all) >= trade_days else td_all
@@ -780,7 +781,7 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
         'D3_label': D3_label,
         'D7': D7_score, 'D7_label': D7_label, 'D7_override_note': D7_override_note,
         'stars': final_stars, 'stars_str': '⭐'*final_stars, 'boost_tag': boost_tag if 'boost_tag' in dir() else None,
-        'struct': '', 'struct_short': struct_short, 'cap_short': cap_short, 'fast_decline': fast_decline, 'BLR': round(BLR),
+        'struct': struct, 'struct_short': struct_short, 'cap_short': cap_short, 'fast_decline': fast_decline, 'BLR': round(BLR),
         'mig_up': mig_up, 'cgs': round(cgs,1), 'os': round(os_val,1),
         'vol_ratio': round(vol_ratio,2), 'turnover_5d': round(_turnover_5d, 1) if '_turnover_5d' in dir() else 0, 'turnover_today': round(_turnover_today, 2) if '_turnover_today' in dir() else 0, 'turnover_chg': _turnover_chg if '_turnover_chg' in dir() else 0.0, '_volumes': [round(vol_map.get(d,0),0) for d in td[-6:]] if 'vol_map' in dir() else [], 'ci_w': round(ci_w,1),
         'wr_now': round(wr_now), 'blr_weak': blr_weak, 'blrc': round(blrc, 1),
