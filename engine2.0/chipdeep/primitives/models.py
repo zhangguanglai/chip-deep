@@ -23,7 +23,6 @@
 """
 from typing import Any, Dict, List, Optional, TypedDict
 
-
 class SignalResult(TypedDict, total=False):
     """analyze()/analyze_one() 的返回契约。
 
@@ -145,7 +144,6 @@ class SignalResult(TypedDict, total=False):
 
     # ── 异常路径 ────────────────────────────────────────────
     error: str
-
 
 # 成功返回时**必须存在**的字段（用于契约测试，防止关键字段被误删）
 REQUIRED_FIELDS = frozenset({

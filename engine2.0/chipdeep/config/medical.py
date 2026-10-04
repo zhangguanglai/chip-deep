@@ -17,6 +17,7 @@ v2.9.1 已删除后两个入口（pools/config_medical.py 与 config.toml 的 [p
     不影响任何历史结果。
 """
 import os
+from chipdeep.paths import DATA_DIR
 
 # 215 stocks from Tushare stock_basic
 CODES = [
@@ -236,7 +237,7 @@ CODES = [
     "688796.SH",
     "688799.SH",
 ]
-DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'medical.db')
+DB = os.path.join(DATA_DIR, 'medical.db')
 CGS_STRONG = 10
 REGIME_BASE = 0
 NAME = "medical"

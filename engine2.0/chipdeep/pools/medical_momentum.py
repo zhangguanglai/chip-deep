@@ -1,13 +1,13 @@
 """Medical pool momentum - independent regime_5d (v2.1 cached)"""
 import sys, os, sqlite3, datetime
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from configs.medical import CODES as MEDICAL_CODES, REGIME_BASE
+from chipdeep.config.medical import CODES as MEDICAL_CODES, REGIME_BASE
+from chipdeep.paths import DATA_DIR
 
 def medical_momentum(target_date=None):
     if target_date is None:
         target_date = datetime.date.today().strftime('%Y%m%d')
     
-    raw_db = sqlite3.connect(os.path.join(os.path.dirname(__file__), '..', 'data', 'raw_data.db'))
+    raw_db = sqlite3.connect(os.path.join(DATA_DIR, 'raw_data.db'))
     
     all_days = [r[0] for r in raw_db.execute(
         "SELECT cal_date FROM raw_cal WHERE is_open=1 AND cal_date<=? ORDER BY cal_date", (target_date,)

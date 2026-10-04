@@ -25,14 +25,18 @@ import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PKG = os.path.join(ROOT, "chipdeep")
 
 # 核心路径：禁止裸 except（展示/图表层留待后续清理）
+# v2.9.2 起代码已迁入 chipdeep/ 子包，以下为包内相对路径
 CORE_PATH = [
-    "core.py", "run_daily.py", "raw_data.py", "provider.py",
-    "chip_momentum.py", "market_momentum.py", "report.py", "gen_batch_report.py",
+    "engine/core.py", "apps/run_daily.py", "storage/raw_data.py", "storage/provider.py",
+    "primitives/chip_momentum.py", "primitives/market_momentum.py",
+    "apps/report.py", "apps/gen_batch_report.py",
 ]
 
-SKIP_DIRS = {"__pycache__", "data", "LEGACY", ".reasonix", "backup_baseline", "tests"}
+# 扫描时跳过的目录（顶层文件夹名 + 包内不需要扫的）
+SKIP_DIRS = {"__pycache__", "data", "archive", ".reasonix", "tests", ".git"}
 
 
 def _tree(path):
@@ -60,12 +64,12 @@ class TestPackageExports(unittest.TestCase):
     """P0-A: __init__.py 引用的模块与符号必须真实存在。"""
 
     def test_init_imports_resolvable(self):
-        init = os.path.join(ROOT, "__init__.py")
+        init = os.path.join(PKG, "__init__.py")
         checked = 0
         for node in ast.walk(_tree(init)):
             if not isinstance(node, ast.ImportFrom) or not node.module:
                 continue
-            modfile = os.path.join(ROOT, node.module + ".py")
+            modfile = os.path.join(ROOT, node.module.replace(".", os.sep) + ".py")
             self.assertTrue(os.path.exists(modfile),
                             "__init__.py 导入了不存在的模块: %s" % node.module)
             defined = _defined_names(modfile)
@@ -87,7 +91,7 @@ class TestNoBareExcept(unittest.TestCase):
     def test_core_path_has_no_bare_except(self):
         offenders = []
         for f in CORE_PATH:
-            p = os.path.join(ROOT, f)
+            p = os.path.join(PKG, f)
             if not os.path.exists(p):
                 continue
             for n in ast.walk(_tree(p)):
@@ -114,7 +118,7 @@ class TestNoSilentErrorDrop(unittest.TestCase):
     """P0-B: run_daily 必须收集分析错误，不得静默丢弃（曾导致 5 个交易日信号消失）。"""
 
     def test_run_daily_collects_errors(self):
-        with open(os.path.join(ROOT, "run_daily.py"), encoding="utf-8") as fh:
+        with open(os.path.join(PKG, "apps", "run_daily.py"), encoding="utf-8") as fh:
             src = fh.read()
         self.assertIn("errors.append", src, "run_daily.py 未收集分析错误（P0-B 回归）")
         self.assertIn("r.get('error')", src, "run_daily.py 未显式处理 analyze 返回的 error（P0-B 回归）")
@@ -130,7 +134,7 @@ class TestPoolConfigSingleSource(unittest.TestCase):
     本测试由「必须从 pools 导入」改为**正向**规范：CGS_STRONG 只允许在 configs/ 定义。
     """
 
-    ALLOWED_CGS_FILES = {"configs/tech.py", "configs/medical.py"}
+    ALLOWED_CGS_FILES = {"chipdeep/config/tech.py", "chipdeep/config/medical.py"}
 
     def test_cgs_strong_defined_only_in_configs(self):
         offenders = []
@@ -152,13 +156,13 @@ class TestPoolConfigSingleSource(unittest.TestCase):
 
     def test_medical_pool_config_is_authoritative(self):
         """configs/medical.py 必须是医疗池的完整权威（五项齐备）。"""
-        defined = _defined_names(os.path.join(ROOT, "configs", "medical.py"))
+        defined = _defined_names(os.path.join(PKG, "config", "medical.py"))
         for k in ("CODES", "CGS_STRONG", "REGIME_BASE", "DB", "NAME"):
             self.assertIn(k, defined, "configs/medical.py 缺少 %s（医疗池权威配置）" % k)
 
     def test_no_legacy_pool_config_entry(self):
         """防止回退到双入口: pools/config_medical.py 不得重新出现。"""
-        self.assertFalse(os.path.exists(os.path.join(ROOT, "pools", "config_medical.py")),
+        self.assertFalse(os.path.exists(os.path.join(PKG, "pools", "config_medical.py")),
                          "pools/config_medical.py 已废弃（v2.9.1 统一到 configs/），不应重新引入")
 
     def test_config_toml_has_no_medical_pool_section(self):
@@ -186,7 +190,9 @@ class TestCoreModulesImportable(unittest.TestCase):
         if ROOT not in sys.path:
             sys.path.insert(0, ROOT)
         import importlib
-        for m in ("core", "report", "market_momentum", "chip_momentum", "run_daily"):
+        for m in ("chipdeep.engine.core", "chipdeep.apps.report",
+                  "chipdeep.primitives.market_momentum", "chipdeep.primitives.chip_momentum",
+                  "chipdeep.apps.run_daily"):
             importlib.import_module(m)
 
 

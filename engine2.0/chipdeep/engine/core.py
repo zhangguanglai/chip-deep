@@ -5,15 +5,15 @@ import tushare as ts, os, numpy as np, json, sys, traceback, datetime, time
 from datetime import datetime as _dt
 
 # compute_grade removed: grade system deprecated
-from chip_momentum import analyze_chip_momentum
-from models import SignalResult
+from chipdeep.primitives.chip_momentum import analyze_chip_momentum
+from chipdeep.primitives.models import SignalResult
+from chipdeep.paths import DATA_DIR
 
 VERSION = "v1.0.0"
 try:
-    from provider import get_provider; pro = get_provider()
+    from chipdeep.storage.provider import get_provider; pro = get_provider()
 except ImportError:
     pro = ts.pro_api(os.environ.get('TUSHARE_TOKEN', ''))
-
 
 # ======== CONFIG ========
 C = {
@@ -31,12 +31,11 @@ C = {
     'D1_weight': 2.5, 'D3_weight': 1.5, 'D7_weight': 0.5,
 }
 
-
 def auto_detect_today():
     import sqlite3, os
     _dt = __import__('datetime')
     today_str = _dt.date.today().strftime('%Y%m%d')
-    db_path = os.path.join(os.path.dirname(__file__), 'data', 'raw_data.db')
+    db_path = os.path.join(DATA_DIR, 'raw_data.db')
     
     # Step 1: latest trading day from calendar
     raw = sqlite3.connect(db_path)
@@ -79,7 +78,6 @@ def auto_detect_today():
     r = raw3.execute("SELECT MAX(trade_date) FROM raw_daily GROUP BY trade_date HAVING COUNT(DISTINCT ts_code)>=170 ORDER BY trade_date DESC LIMIT 1").fetchone()
     raw3.close()
     return latest_cal if r and r[0] else today_str
-
 
 # ======== ANALYZE FUNCTION (core logic, returns dict) ========
 def base_stars(pool_id, pattern, mr, cgs, wr, wr_delta_3d, cgs_strong=10):
@@ -132,7 +130,6 @@ def base_stars(pool_id, pattern, mr, cgs, wr, wr_delta_3d, cgs_strong=10):
     if pattern in ("drive_up", "accumulate", "wash", "distribute"):
         return 1
     return 0
-
 
 def _load_market_data(ts_code, td, d_today, d_30d, d_today_str, _provider, _preloaded):
     """加载 daily / cyq_perf / stock_basic 并构建查询字典（v2.9 从 analyze() 提取）
@@ -188,12 +185,10 @@ def _load_market_data(ts_code, td, d_today, d_30d, d_today_str, _provider, _prel
     return (df_daily, close_30d_max, close_map, high_map, vol_map,
             df_perf, perf_map, name, market_type, total_share)
 
-
 # 筹码回退时最多尝试的前序交易日数（v2.9）
 # 原实现一路枚举到窗口起点（最多 30 个日期），对"数据源本就没有筹码"的日期
 # 会产生大量必然失败的 API 调用，是 cyq_chips 频率超限的主要放大器。
 _MAX_CHIP_FALLBACK = 3
-
 
 def _load_chips(ts_code, td, _provider):
     """加载最近 11 个交易日的筹码分布，含「回退到前序交易日」逻辑（v2.9 提取）
@@ -220,7 +215,6 @@ def _load_chips(ts_code, td, _provider):
                     break
     return d_all, chip_dates, chips_data
 
-
 def _read_turnover(ts_code, td):
     """读取近 5 / 20 日换手率（v2.9 提取）
 
@@ -234,7 +228,7 @@ def _read_turnover(ts_code, td):
     if len(td) >= 5:
         try:
             trdb = __import__('sqlite3').connect(
-                os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'raw_data.db'))
+                os.path.join(DATA_DIR, 'raw_data.db'))
             _qd = ','.join(['?'] * 5)
             _tr = [r[0] for r in trdb.execute(
                 'SELECT turnover_rate FROM raw_turnover WHERE ts_code=? AND trade_date IN (' + _qd + ')',
@@ -257,7 +251,6 @@ def _read_turnover(ts_code, td):
             pass
     return turnover_5d, turnover_today, turnover_chg
 
-
 def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_regime=None, _cgs_strong=10, _pool_id="tech") -> SignalResult:
     import datetime
     if d_today_str:
@@ -268,7 +261,7 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     # v1.0.0: window-adaptive — use available data, not fixed 30T
     _tc_key = (_today, trade_days)
     if not hasattr(analyze, '_tc_cache'): analyze._tc_cache = {}
-    from raw_data import TushareLocalProvider as _LP
+    from chipdeep.storage.raw_data import TushareLocalProvider as _LP
     _provider = _LP()
     if _tc_key in analyze._tc_cache:
         td = analyze._tc_cache[_tc_key]
@@ -347,7 +340,6 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     if _pool_id == "medical":
         _thresholds = {"drive_up_slope": 0.08, "peak_roc": 0.01, "swap_slope": 0.02, "w_wide_drive": 1.3, "w_wide_acc": 3.0, "w_wide_wash": 0.95}
     _d1_new = analyze_chip_momentum(bp_frames, bins, _prices, horizon=10, thresholds=_thresholds)
-
 
     D1_dir = _d1_new['direction']
     D1_pattern = _d1_new['pattern']
@@ -625,7 +617,7 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
         _mr = _market_regime
     else:
         try:
-            from market_momentum import _market_momentum
+            from chipdeep.primitives.market_momentum import _market_momentum
             _mr_date = d_today_str or _actual_d_today
             _mm = _market_momentum(target_date=_mr_date)
             _mr = _mm[0] if _mm and _mm[3] is not None else 0.0
@@ -881,11 +873,9 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
 
     }
 
-
 def analyze_quick(ts_code):
     '''Quick analysis for batch use — returns dict with scores only, no dashboard'''
     return analyze(ts_code)
-
 
 # ======== VERIFY: Anchor verification ========
 def verify():
@@ -903,7 +893,6 @@ def verify():
     print(f'农业银行: {r2["stars_str"]} ({r2["struct"]}) {ok2_mark} (预期<=2星)')
     print(f'锚点验证: {all_mark}')
     return ok1 and ok2
-
 
 def get_struct_direction(struct, stars=None):
     """Get backtest direction from struct name, with quality awareness.

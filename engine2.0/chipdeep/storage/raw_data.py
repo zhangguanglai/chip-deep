@@ -1,7 +1,8 @@
 """raw_data.py - Tushare local data warehouse v1.0.0 (WAL mode)"""
 import sqlite3, os, time, tushare as ts, datetime
+from chipdeep.paths import DATA_DIR
 
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data/raw_data.db')
+DB_PATH = os.path.join(DATA_DIR, 'raw_data.db')
 
 def _get_db():
     db = sqlite3.connect(DB_PATH)

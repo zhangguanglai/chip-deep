@@ -20,11 +20,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from models import REQUIRED_FIELDS, SignalResult        # noqa: E402  (仅依赖 typing)
+from chipdeep.primitives.models import REQUIRED_FIELDS, SignalResult        # noqa: E402  (仅依赖 typing)
 
 
 def _core_tree():
-    with open(os.path.join(ROOT, "core.py"), encoding="utf-8") as fh:
+    with open(os.path.join(ROOT, "chipdeep", "engine", "core.py"), encoding="utf-8") as fh:
         return ast.parse(fh.read())
 
 
@@ -102,7 +102,7 @@ def _runtime_ready():
 @unittest.skipUnless(_runtime_ready(), "需要 data/tech.db + tushare（CI 环境跳过）")
 class TestSignalResultContractRuntime(unittest.TestCase):
     def test_runtime_keys_within_contract(self):
-        from core import analyze_one
+        from chipdeep.engine.core import analyze_one
         r = analyze_one("688143.SH", 30, d_today_str="20260918", _market_regime=4.29)
         declared = set(SignalResult.__annotations__)
         self.assertEqual(set(r) - declared, set(),

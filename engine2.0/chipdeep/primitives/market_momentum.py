@@ -1,6 +1,7 @@
 """Market momentum v1.0.0 — single-SQL local-only pool 5-day avg, zero API dependency"""
 import toml, os, time, datetime, sqlite3
 from collections import defaultdict
+from chipdeep.paths import CONFIG_TOML, DATA_DIR
 
 def _market_momentum(target_date=None, max_stocks=None):
     """Compute pool-level 5-day average return from local raw_data.db.
@@ -17,13 +18,13 @@ def _market_momentum(target_date=None, max_stocks=None):
             return _market_momentum._cache_val
 
     try:
-        _cfg = toml.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.toml'))
+        _cfg = toml.load(CONFIG_TOML)
         _pool_codes = [s[1] for s in _cfg['batch']['stocks']]
         
         if target_date is None:
             target_date = datetime.date.today().strftime('%Y%m%d')
         
-        _db = sqlite3.connect(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data/raw_data.db'))
+        _db = sqlite3.connect(os.path.join(DATA_DIR, 'raw_data.db'))
         
         # Find T-5 from calendar
         _cal_rows = _db.execute(

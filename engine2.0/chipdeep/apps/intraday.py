@@ -4,7 +4,7 @@ Depends on: core (for analyze function)
 """
 import tushare as ts, os, datetime, time
 import numpy as np
-from core import analyze, analyze_one, VERSION, pro
+from chipdeep.engine.core import analyze, analyze_one, VERSION, pro
 
 def _sina_realtime(ts_code):
     """Fetch real-time OHLCV from Sina Finance when Tushare data is unavailable (intraday).
@@ -209,7 +209,7 @@ def analyze_intraday(ts_code_input, trade_days=30):
     r['alerts'] = alerts
     # Compute grade and fused signal for estimated mode (v8.3.9)
     try:
-        from market_momentum import _market_momentum
+        from chipdeep.primitives.market_momentum import _market_momentum
         _mm = _market_momentum()
         _real_regime = _mm[0] if _mm and _mm[3] is not None else 0
         r['intraday_regime'] = _real_regime

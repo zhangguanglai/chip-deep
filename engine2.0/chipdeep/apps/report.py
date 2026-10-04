@@ -4,9 +4,8 @@ format_full_report(r) -> markdown string
 v1.0.0: 5-chapter structure + Ch6 rolling analysis + regime_5d
 """
 import sqlite3
-from core import VERSION
-from market_momentum import _market_momentum
-
+from chipdeep.engine.core import VERSION
+from chipdeep.primitives.market_momentum import _market_momentum
 
 """
 Individual stock report module.
@@ -14,13 +13,11 @@ v2.0.0 - pattern + star decision, no D1-D8 appendix
 """
 import sqlite3
 
-
 """
 Individual stock report module.
 v2.1.0 - multi-timeframe, regime_5d fixed, intuitive flow
 """
 import sqlite3
-
 
 def _get_bt(pool_id, stars_int, horizon=5):
     """Read backtest stats from predictions table (T+5 or T+10 window).
@@ -259,7 +256,6 @@ def format_full_report(r):
     else:
         L.append("│ 无信号，无回测数据")
     L.append("└" + "─"*50)
-
 
     # Card 5: Watch Points
     L.append("")

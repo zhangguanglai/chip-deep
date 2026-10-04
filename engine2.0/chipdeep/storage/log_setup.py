@@ -10,7 +10,7 @@
 
 用法
 ----
-    from log_setup import get_logger
+    from chipdeep.storage.log_setup import get_logger
     log = get_logger(__name__)
     log.info("..."); log.warning("..."); log.error("...")
 
@@ -33,7 +33,6 @@ _ROOT_NAME = "chipdeep"
 
 _configured = False
 
-
 def _ensure_stdout_utf8():
     """Windows 控制台默认 GBK；中文日志会抛 UnicodeEncodeError。"""
     for stream in (sys.stdout, sys.stderr):
@@ -41,7 +40,6 @@ def _ensure_stdout_utf8():
             stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:          # noqa: BLE001 - 某些环境（如重定向）不支持 reconfigure
             pass
-
 
 def setup(level=None, logfile=None):
     """幂等地初始化 chipdeep 根 logger（可重复调用）。"""
@@ -69,7 +67,6 @@ def setup(level=None, logfile=None):
     root.propagate = False
     _configured = True
     return root
-
 
 def get_logger(name=_ROOT_NAME):
     """取一个挂在本项目根 logger 下的子 logger。"""

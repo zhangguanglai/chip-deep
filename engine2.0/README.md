@@ -103,35 +103,53 @@ python engine2.0/tests/test_golden.py       # 端到端黄金回归（需 data/*
 
 ## 目录结构
 
+> v2.9.2 起代码已收纳进 **`chipdeep/` 包**（按分层组织），根目录只留入口与配置。
+
 ```
 engine2.0/
-├── core.py                  # 分析引擎：筹码动能 -> D1_pattern -> 星级 signal
-├── run_daily.py             # 统一入口：全池扫描 + 落库
-├── report.py                # 个股 6 卡片深度报告
-├── gen_batch_report.py      # 批量排名报告（Markdown）
-├── chip_momentum.py         # 筹码动能计算（WAC/集中度/迁移）
-├── market_momentum.py       # 池级市场环境（T-5 池均）
-├── raw_data.py              # Tushare 本地缓存（cache-first）
-├── provider.py              # Provider 单例
-├── intraday.py              # 盘中/短线提示
-├── price_trend_chart.py     # 价格 + cgs + 洞察图
-├── chip_chart.py            # 筹码分布图
-├── add_stock.py             # 加标的
-├── download_today.py        # 单日数据补下载
-├── backfill_tech_gaps.py    # 历史缺口回填
-├── verify_data_quality.py   # ★ 数据质量门禁
-├── backtest_guard.py        # ★ 回测防伪门禁
-├── config.toml              # 池配置（stock 列表等）
-├── configs/                 # tech.py / medical.py（池定义）
-├── pools/                   # 医疗池专用（config_medical / medical_momentum）
-├── schema/                  # predictions / raw_data 的 DDL 参考
+├── chipdeep/                  ★ Python 包（分 6 层）
+│   ├── paths.py               ★ 唯一路径权威（ROOT/DATA_DIR/RAW_DB/CONFIG_TOML）
+│   ├── primitives/            原语层：chip_momentum · market_momentum · models
+│   ├── storage/               数据层：raw_data · provider · db_writer · log_setup
+│   ├── engine/                引擎层：core（analyze + base_stars）
+│   ├── apps/                  应用层：run_daily · report · gen_batch_report · intraday
+│   │                                  price_trend_chart · chip_chart · add_stock
+│   ├── tools/                 工具层：backtest_guard · capacity_check · verify_data_quality
+│   │                                  download_today · backfill_tech_gaps · compute_grade
+│   ├── config/                配置层（唯一权威）：tech.py · medical.py
+│   └── pools/                 池专属逻辑：medical_momentum
+│
+├── run_daily.py               ┐
+├── backtest_guard.py          │ 兼容入口（薄 wrapper）
+├── capacity_check.py          │ 保持 `python run_daily.py --pool tech` 可用
+├── verify_data_quality.py     ┘
+│
+├── tests/                     ★ 40 项测试（static 14 / star_rules 20 / contract 5 / golden 1）
+├── schema/                    DDL 落盘（predictions 52 列 / raw_data 6 表）
 ├── docs/
-│   ├── analysis/            # 策略分析报告（含证伪记录）
-│   ├── reports/             # 每日批量报告归档
-│   └── reasonix/            # 历史 spec / plan
-├── LEGACY/                  # 历史一次性脚本（归档，勿直接运行）
-├── flywheel/  harness/      # 旧模块 / 预留工具
-└── data/                    # ★ 运行时数据（.gitignore，不入库）
+│   ├── methodology/           ★ 方法论资产（证伪手册 / 负结论 / 接入指南）
+│   ├── analysis/              策略分析报告（含证伪记录）
+│   └── reports/               批量报告归档
+├── 项目交付/                   PRD / 技术方案 / 测试报告 / 结案报告
+├── archive/                   历史归档（v2.7 文档 · LEGACY · reasonix 产物）
+├── data/                      ★ 运行时数据（.gitignore，不入库；1.6 GB）
+├── config.toml                池标的列表等
+├── architecture.md            架构设计（v2.9）
+├── chip_deep_ops_manual.md    运维手册
+└── requirements.txt
+```
+
+**调用方式**（两种等价）：
+
+```bash
+# ① 兼容入口（推荐，与重构前一致）
+python run_daily.py --pool tech
+python capacity_check.py --pool tech
+python backtest_guard.py --pool tech --splits auto
+
+# ② 包内直接调用（python -m）
+python -m chipdeep.apps.run_daily --pool tech
+python -m chipdeep.tools.capacity_check --pool tech
 ```
 
 ## 数据层

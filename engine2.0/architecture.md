@@ -1,7 +1,45 @@
 # chip-deep engine2.0 — 架构设计文档 (v2.9)
 
-**更新**: 2026-10-03 | **代码规模**: 20 个模块 / 3,852 行 | **数据**: raw 1.6 GB + 两池各 381 天
-**上一版**: v2.7 架构文档（见 `PROJECT_CLOSURE_v2.7.md` 与 git 历史）
+**更新**: 2026-10-04 | **代码规模**: 22 个模块 / 约 3,900 行 | **数据**: raw 1.6 GB + 两池各 381 天
+**上一版**: v2.7 架构文档（见 `archive/v2.7/` 与 git 历史）
+
+---
+
+## 〇、v2.9.2 代码包化（目录结构）
+
+**背景**：此前 22 个模块平铺在根目录，文档、配置、归档、入口混在一起，且
+**35+ 处代码各自用 `os.path.dirname(__file__)` 推导路径** —— 文件一移动就失效，且**静默失败**
+（历史上 `turnover_today` 长期为 0 正是此故）。
+
+**重构后**：代码收纳进 `chipdeep/` 包，按 6 层组织；引入 **`paths.py` 作为唯一路径权威**。
+
+```
+engine2.0/
+├── chipdeep/
+│   ├── paths.py         ★ 唯一路径权威（ROOT / DATA_DIR / RAW_DB / CONFIG_TOML / pool_db()）
+│   ├── primitives/      原语层：chip_momentum · market_momentum · models
+│   ├── storage/         数据层：raw_data · provider · db_writer · log_setup
+│   ├── engine/          引擎层：core
+│   ├── apps/            应用层：run_daily · report · gen_batch_report · intraday
+│   │                             price_trend_chart · chip_chart · add_stock
+│   ├── tools/           工具层：backtest_guard · capacity_check · verify_data_quality
+│   │                             download_today · backfill_tech_gaps · compute_grade
+│   ├── config/          配置层（唯一权威）：tech · medical
+│   └── pools/           池逻辑：medical_momentum
+├── <4 个兼容入口>.py      run_daily / backtest_guard / capacity_check / verify_data_quality
+├── tests/ · schema/ · docs/ · 项目交付/ · archive/ · data/
+└── config.toml · README.md · architecture.md · requirements.txt
+```
+
+**收益**：
+1. 根目录从 **31 个文件 → 9 个**（4 个兼容入口 + 5 个文档/配置）
+2. **路径脆弱性消除**：所有模块从 `paths.py` 取路径，不再各自推导
+3. 分层与依赖方向一致（见第三节），可读性显著提升
+
+**接口兼容**：`python run_daily.py --pool tech` 等**调用方式不变**（根目录有薄 wrapper）；
+亦可用 `python -m chipdeep.apps.run_daily --pool tech`。
+
+**验证**：40/40 测试通过；回测输出与重构前**逐字段一致**（`sig_all` 全样本：中位 +140.9% / 基准 +83.4% / 随机 100%）。
 
 ---
 

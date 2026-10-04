@@ -13,17 +13,14 @@ import os
 import sqlite3
 import sys
 import toml
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
-from core import analyze_one                       # noqa: E402
-from db_writer import insert_signal                # noqa: E402
-from market_momentum import _market_momentum       # noqa: E402
+from chipdeep.engine.core import analyze_one                       # noqa: E402
+from chipdeep.storage.db_writer import insert_signal                # noqa: E402
+from chipdeep.primitives.market_momentum import _market_momentum       # noqa: E402
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, 'data')
-
 
 def backfill():
     tech = sqlite3.connect(os.path.join(DATA, 'tech.db'))
@@ -71,7 +68,6 @@ def backfill():
     print('完成: %d 条 / %d 天%s' % (r[0], r[1], ('  | 累计失败 %d' % total_err) if total_err else ''), flush=True)
     tech.close()
     raw.close()
-
 
 if __name__ == '__main__':
     backfill()

@@ -45,7 +45,7 @@ def _ready():
 @unittest.skipUnless(_ready(), "需要 data/*.db + tushare（CI 环境跳过）")
 class TestGoldenRegression(unittest.TestCase):
     def test_analyze_one_matches_baseline(self):
-        from core import analyze_one
+        from chipdeep.engine.core import analyze_one
 
         with open(BASELINE, encoding="utf-8") as fh:
             cases = json.load(fh)

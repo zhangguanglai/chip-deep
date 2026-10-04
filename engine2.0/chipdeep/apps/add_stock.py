@@ -6,11 +6,11 @@ Examples:
   python add_stock.py 000725.SZ "京东方A" "元器件"
 """
 import sys, os, toml, sqlite3, time
+from chipdeep.paths import CONFIG_TOML, DATA_DIR, RAW_DB
 
-CFG_PATH = os.path.join(os.path.dirname(__file__), 'config.toml')
-RAW_DB = os.path.join(os.path.dirname(__file__), 'data', 'raw_data.db')
+CFG_PATH = CONFIG_TOML
+RAW_DB = os.path.join(DATA_DIR, 'raw_data.db')
 DAYS_HISTORY = 120
-
 
 def fetch_stock_info(ts_code):
     """Query stock_basic for name and sector."""
@@ -21,7 +21,6 @@ def fetch_stock_info(ts_code):
         raise ValueError(f'{ts_code} not found in stock_basic')
     r = df.iloc[0]
     return r['name'], r.get('industry', '未知')
-
 
 def add_to_config(ts_code, name, sector):
     """Append to config.toml batch.stocks if not already present."""
@@ -36,10 +35,9 @@ def add_to_config(ts_code, name, sector):
     print(f'  Added {name} ({ts_code}) [{sector}] to config.toml')
     return True
 
-
 def update_raw_data(ts_code):
     """Fill chip/daily/perf history into raw_data.db."""
-    from raw_data import TushareLocalProvider
+    from chipdeep.storage.raw_data import TushareLocalProvider
     p = TushareLocalProvider()
     
     print(f'  Downloading daily data ({DAYS_HISTORY}d)...', flush=True)
@@ -69,16 +67,14 @@ def update_raw_data(ts_code):
     
     return True
 
-
 def verify(ts_code):
     """Run a quick analysis to confirm everything works."""
-    from core import analyze_one
+    from chipdeep.engine.core import analyze_one
     r = analyze_one(ts_code, 30)
     if r.get('error'):
         print(f'  ⚠️ Analysis returned: {r["error"]}')
     else:
         print(f'  ✅ Analysis OK: stars={r.get("stars")} {r.get("D1_pattern")} cgs={r.get("cgs"):+.1f}%')
-
 
 def main():
     if len(sys.argv) < 2:
@@ -123,7 +119,6 @@ def main():
     print(f'  ✅ {name} ({ts_code}) added to pool')
     print(f'  Next: run_flywheel_daily.py will include it automatically')
     print(f'{"="*50}')
-
 
 if __name__ == '__main__':
     main()

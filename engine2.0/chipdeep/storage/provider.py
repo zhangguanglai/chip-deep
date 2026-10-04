@@ -5,7 +5,7 @@ def get_provider():
     global _provider
     if _provider is None:
         try:
-            from raw_data import TushareLocalProvider
+            from chipdeep.storage.raw_data import TushareLocalProvider
             _provider = TushareLocalProvider()
         except Exception:
             import tushare as ts, os

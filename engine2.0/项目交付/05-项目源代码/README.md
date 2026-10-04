@@ -9,25 +9,75 @@
 
 ## 一、代码规模
 
-**20 个模块 / 3,852 行 Python** + schema DDL + 测试 + 文档。
+**22 个模块 / 约 3,900 行 Python** + schema DDL + 测试 + 文档（v2.9.2 起收纳于 `chipdeep/` 包）。
 
-## 二、目录结构
+## 二、目录结构（v2.9.2 包化后）
 
 ```
 engine2.0/
-├── core.py                  引擎主流程（analyze 622 行 + base_stars 等 5 个函数）
-├── chip_momentum.py         筹码轨迹 / 模式分类（原语层，结构最健康）
-├── market_momentum.py       池级 regime（单条 SQL）
-├── models.py                SignalResult 契约（91 字段 TypedDict）
+├── chipdeep/                  ★ Python 包（按分层组织）
+│   ├── paths.py               ★ 唯一路径权威（ROOT / DATA_DIR / RAW_DB / CONFIG_TOML）
+│   ├── primitives/            原语层
+│   │   ├── chip_momentum.py       筹码轨迹 / 模式分类（结构最健康）
+│   │   ├── market_momentum.py     池级 regime（单条 SQL）
+│   │   └── models.py              SignalResult 契约（91 字段 TypedDict）
+│   ├── storage/               数据层
+│   │   ├── raw_data.py            cache-first 读写 raw_data.db
+│   │   ├── provider.py            Provider 单例
+│   │   ├── db_writer.py           predictions 唯一写入路径（38 列映射）
+│   │   └── log_setup.py           统一日志
+│   ├── engine/
+│   │   └── core.py                主流程（analyze 622 行 + base_stars 等）
+│   ├── apps/                  应用层
+│   │   ├── run_daily.py           每日全池扫描 + 落库
+│   │   ├── report.py              个股 6 卡片报告
+│   │   ├── gen_batch_report.py    批量排名报告
+│   │   ├── intraday.py            盘中提示
+│   │   ├── price_trend_chart.py   价格 + cgs 图
+│   │   ├── chip_chart.py          筹码分布图
+│   │   └── add_stock.py           加标的
+│   ├── tools/                 工具层
+│   │   ├── backtest_guard.py      ★ 回测防伪门禁（多开工日 + 随机对照 + 多切分点）
+│   │   ├── capacity_check.py      ★ 可执行性（容量）筛查
+│   │   ├── verify_data_quality.py ★ 数据质量门禁
+│   │   ├── download_today.py      单日补下载
+│   │   ├── backfill_tech_gaps.py  历史缺口回填
+│   │   └── compute_grade.py       小工具
+│   ├── config/                配置层（唯一权威）
+│   │   ├── tech.py                科技池：CODES / DB / CGS_STRONG / NAME
+│   │   └── medical.py             医疗池：CODES / DB / CGS_STRONG / REGIME_BASE / NAME
+│   └── pools/
+│       └── medical_momentum.py    医疗池动量
 │
-├── raw_data.py              数据层：cache-first 读写 raw_data.db
-├── provider.py              Provider 单例
-├── db_writer.py             predictions 唯一写入路径（38 列映射）
-├── log_setup.py             统一日志
+├── run_daily.py               ┐
+├── backtest_guard.py          │ 兼容入口（薄 wrapper）
+├── capacity_check.py          │ 保持 `python xxx.py` 调用方式不变
+├── verify_data_quality.py     ┘
 │
-├── run_daily.py             应用：每日全池扫描 + 落库
-├── report.py                个股 6 卡片报告
-├── gen_batch_report.py      批量排名报告
+├── tests/                     ★ 40 项测试
+│   ├── test_static.py             14 项（静态 / 规范）
+│   ├── test_star_rules.py         20 项（星级规则）
+│   ├── test_contract.py           5 项（契约）
+│   ├── test_golden.py             1 项（逐字段基线）
+│   └── golden_baseline.json
+├── schema/                    DDL 落盘（predictions 52 列 / raw_data 6 表）
+├── docs/
+│   ├── methodology/           ★ 方法论资产（证伪手册 / 负结论 / 接入指南）
+│   ├── analysis/              分析报告
+│   └── reports/               批量报告存档
+├── 项目交付/                   交付包（01~06）
+├── archive/                   历史归档（v2.7 文档 / LEGACY / reasonix 产物）
+├── data/                      运行时数据（1.6 GB，不入库）
+├── config.toml · requirements.txt
+└── README.md · architecture.md · chip_deep_ops_manual.md
+```
+
+**两种调用方式等价**：
+
+```bash
+python run_daily.py --pool tech                  # 兼容入口（推荐）
+python -m chipdeep.apps.run_daily --pool tech    # 包内直接调用
+```
 ├── intraday.py              盘中提示
 ├── price_trend_chart.py     价格 + cgs 图
 ├── chip_chart.py            筹码分布图

@@ -5,21 +5,21 @@ Usage:
     python download_today.py --date 20260713
 """
 import sys, io, os, sqlite3, time, argparse
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 import tushare as ts
+from chipdeep.paths import DATA_DIR
 
 def download_daily(pool_name="tech", target_date=None):
-    from core import auto_detect_today
+    from chipdeep.engine.core import auto_detect_today
     if target_date is None:
         target_date = auto_detect_today()
     
     if pool_name == "tech":
-        from configs.tech import CODES
+        from chipdeep.config.tech import CODES
     else:
-        from configs.medical import CODES
+        from chipdeep.config.medical import CODES
     
-    raw = sqlite3.connect(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'raw_data.db'))
+    raw = sqlite3.connect(os.path.join(DATA_DIR, 'raw_data.db'))
     
     # Check existing
     existing = raw.execute('SELECT COUNT(DISTINCT ts_code) FROM raw_daily WHERE trade_date=?', (target_date,)).fetchone()[0]

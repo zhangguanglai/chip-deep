@@ -42,8 +42,8 @@ def draw_chart(ts_code, days=10):
     # Get star/pattern/regime from live analyze_one (not DB, avoids stale data)
     star_str, pattern_str, regime_str, star_level = "N/A", "N/A", "N/A", 0
     try:
-        from core import analyze_one
-        from market_momentum import _market_momentum
+        from chipdeep.engine.core import analyze_one
+        from chipdeep.primitives.market_momentum import _market_momentum
         _mm = _market_momentum(target_date=tdays[-1])
         _regime = _mm[0] if _mm else 0
         _r = analyze_one(ts_code, 30, d_today_str=tdays[-1], _market_regime=_regime)

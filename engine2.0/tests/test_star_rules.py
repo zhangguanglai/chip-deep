@@ -15,7 +15,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 try:
-    from core import base_stars
+    from chipdeep.engine.core import base_stars
 except ImportError:          # 缺 tushare 等依赖
     base_stars = None
 

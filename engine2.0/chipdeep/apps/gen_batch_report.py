@@ -1,15 +1,15 @@
 """chip-deep batch report generator v2.7 — reads backtest from DB, includes warnings"""
 import sys, io, os, sqlite3
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from chipdeep.paths import DATA_DIR
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 def generate(target_date, pool="tech"):
     if pool == 'tech':
-        db = sqlite3.connect(os.path.join(os.path.dirname(__file__), 'data', 'tech.db'))
+        db = sqlite3.connect(os.path.join(DATA_DIR, 'tech.db'))
     else:
-        db = sqlite3.connect(os.path.join(os.path.dirname(__file__), 'data', 'medical.db'))
+        db = sqlite3.connect(os.path.join(DATA_DIR, 'medical.db'))
     
-    raw = sqlite3.connect(os.path.join(os.path.dirname(__file__), 'data', 'raw_data.db'))
+    raw = sqlite3.connect(os.path.join(DATA_DIR, 'raw_data.db'))
     names = {r[0]: r[1] for r in raw.execute('SELECT ts_code, name FROM raw_basic').fetchall()}
     raw.close()
     
@@ -59,10 +59,10 @@ def generate(target_date, pool="tech"):
     
     # Header
     if pool == 'medical':
-        from configs.medical import CODES as _POOL_CODES
+        from chipdeep.config.medical import CODES as _POOL_CODES
         pool_label, pool_db = "医疗池", "medical.db"
     else:
-        from configs.tech import CODES as _POOL_CODES
+        from chipdeep.config.tech import CODES as _POOL_CODES
         pool_label, pool_db = "科技池", "tech.db"
     L = []
     L.append(f"# chip-deep {pool_label} 批量分析报告")
@@ -149,5 +149,5 @@ if __name__ == '__main__':
     if len(sys.argv) > 1:
         generate(sys.argv[1])
     else:
-        from core import auto_detect_today
+        from chipdeep.engine.core import auto_detect_today
         generate(auto_detect_today())

@@ -1,0 +1,208 @@
+"""chip-deep 数据质量门禁 v1.0
+
+把一次性数据审计固化为可重复运行的检查，供 chip-daily 流程日常调用。
+
+用法:
+    python verify_data_quality.py                  # 两池全检
+    python verify_data_quality.py --pool tech
+    python verify_data_quality.py --sample 50      # 血缘抽查笔数
+    python verify_data_quality.py --quiet          # 仅输出总结行
+
+退出码:
+    0 = 全部通过或仅有 WARN
+    1 = 存在 FAIL（覆盖缺口 / 重复 / 一致性矛盾 / schema 漂移）
+
+检查项:
+    [1] 覆盖度   T_day vs raw_cal 交易日，缺口应为 0
+    [2] 完整性   核心列 NULL 率；回测字段填充率
+    [3] 一致性   (ts_code,T_day) 重复、run_id 规范、correct5/chg5、correct10/chg10
+    [4] 数值健康 price_T/stars/cgs/wr/regime_5d/chg 越界
+    [5] 血缘     price_T vs raw_daily.close 抽样对账
+    [6] schema   双池列名是否一致、关键列是否存在
+    [7] 时效     库内最新 T_day vs raw_daily 最新交易日
+"""
+import argparse
+import os
+import random
+import sqlite3
+import sys
+import time
+from chipdeep.paths import RAW_DB, ROOT
+
+RAW_DB = os.path.join(ROOT, 'data', 'raw_data.db')
+
+# 必须 100% 有值的核心列
+CORE_COLS = ['ts_code', 'T_day', 'price_T', 'stars', 'cgs', 'wr', 'D1_pattern', 'regime_5d']
+# 允许尾部未走完窗口而缺失的列
+WINDOW_COLS = ['correct5', 'chg5', 'correct10', 'chg10']
+
+results = []   # (level, section, message)
+
+def add(level, section, msg):
+    results.append((level, section, msg))
+
+def pool_db(name):
+    return os.path.join(ROOT, 'data', 'tech.db' if name == 'tech' else 'medical.db')
+
+def pool_codes(name):
+    if name == 'tech':
+        from chipdeep.config.tech import CODES
+        return list(CODES)
+    from chipdeep.config.medical import CODES as MEDICAL_CODES
+    return list(MEDICAL_CODES)
+
+def check_pool(name, raw, cal, sample_n, quiet):
+    path = pool_db(name)
+    if not os.path.exists(path):
+        add('FAIL', '[0] 存在性', '%s 不存在' % path)
+        return
+    db = sqlite3.connect(path)
+    codes = pool_codes(name)
+    n = db.execute('SELECT COUNT(*) FROM predictions').fetchone()[0]
+    if not quiet:
+        print('\n--- %s 池 (%s) | %d 行 ---' % (name, os.path.basename(path), n))
+
+    # [1] 覆盖度
+    have = set(x[0] for x in db.execute('SELECT DISTINCT T_day FROM predictions'))
+    miss = [d for d in cal if d not in have]
+    if miss:
+        add('FAIL', '[1] 覆盖度', '%s: 缺 %d 个交易日 %s' % (name, len(miss), miss[:5]))
+    else:
+        add('PASS', '[1] 覆盖度', '%s: T_day 覆盖 %d/%d 交易日，零缺口' % (name, len(have), len(cal)))
+
+    # [2] 完整性
+    for c in CORE_COLS:
+        null_n = db.execute('SELECT COUNT(*) FROM predictions WHERE %s IS NULL' % c).fetchone()[0]
+        if null_n:
+            add('FAIL', '[2] 完整性', '%s: 核心列 %s 有 %d 笔 NULL' % (name, c, null_n))
+    fill = db.execute(
+        'SELECT ROUND(AVG(correct5 IS NOT NULL)*100,1), ROUND(AVG(correct10 IS NOT NULL)*100,1) FROM predictions'
+    ).fetchone()
+    for col, rate in (('T+5', fill[0]), ('T+10', fill[1])):
+        if rate < 90:
+            add('WARN', '[2] 完整性', '%s: %s 回测填充率 %.1f%% (<90%%)' % (name, col, rate))
+    add('PASS', '[2] 完整性', '%s: 核心列 0 NULL，回测填充 T+5=%.1f%% T+10=%.1f%%' % (name, fill[0], fill[1]))
+
+    # 新增列抽查（v1.0 起持久化）
+    cols = [r[1] for r in db.execute('PRAGMA table_info(predictions)')]
+    for c in ('struct_short', 'cap_short'):
+        if c in cols:
+            nn = db.execute('SELECT SUM(%s IS NOT NULL) FROM predictions WHERE T_day=(SELECT MAX(T_day) FROM predictions)' % c).fetchone()[0]
+            add('PASS' if nn else 'WARN', '[2] 完整性',
+                '%s: 最新交易日 %s 非空 %s 笔' % (name, c, nn))
+
+    # [3] 一致性
+    dup = db.execute('SELECT COUNT(*) FROM (SELECT ts_code,T_day FROM predictions GROUP BY ts_code,T_day HAVING COUNT(*)>1)').fetchone()[0]
+    if dup:
+        add('FAIL', '[3] 一致性', '%s: (ts_code,T_day) 重复 %d 组' % (name, dup))
+    bad_run = db.execute("SELECT COUNT(*) FROM predictions WHERE run_id != ts_code||'_'||T_day").fetchone()[0]
+    if bad_run:
+        add('WARN', '[3] 一致性', '%s: run_id 与 ts_code_T_day 不符 %d 笔' % (name, bad_run))
+    m5 = db.execute('SELECT COUNT(*) FROM predictions WHERE correct5 IS NOT NULL AND ((chg5>0) != (correct5=1))').fetchone()[0]
+    m10 = db.execute('SELECT COUNT(*) FROM predictions WHERE correct10 IS NOT NULL AND ((chg10>0) != (correct10=1))').fetchone()[0]
+    if m5 or m10:
+        add('FAIL', '[3] 一致性', '%s: correct/chg 矛盾 T+5=%d T+10=%d' % (name, m5, m10))
+    else:
+        add('PASS', '[3] 一致性', '%s: 无重复，correct/chg 零矛盾' % name)
+
+    # [4] 数值健康（已标记 data_flag 的污染记录不计入越界）
+    flag_cond = ' AND data_flag IS NULL' if 'data_flag' in cols else ''
+    limits = [
+        ('price_T<=0', 'price_T IS NOT NULL AND price_T<=0', 'FAIL'),
+        ('stars 越界', 'stars<0 OR stars>5', 'FAIL'),
+        ('cgs 越界(<-50或>200)', 'cgs<-50 OR cgs>200', 'WARN'),
+        ('wr 越界(<0或>100)', 'wr<0 OR wr>100', 'WARN'),
+        ('regime_5d 越界(|x|>30)', 'ABS(regime_5d)>30', 'FAIL'),
+        ('chg 极值(|x|>150)', 'ABS(chg5)>150 OR ABS(chg10)>150', 'WARN'),
+    ]
+    for label, cond, lv in limits:
+        cnt = db.execute('SELECT COUNT(*) FROM predictions WHERE (' + cond + ')' + flag_cond).fetchone()[0]
+        if cnt:
+            ex = db.execute('SELECT ts_code,T_day FROM predictions WHERE (' + cond + ')' + flag_cond + ' LIMIT 3').fetchall()
+            add(lv, '[4] 数值健康', '%s: %s = %d 笔 %s' % (name, label, cnt, ex))
+    if 'data_flag' in cols:
+        nf = db.execute('SELECT COUNT(*) FROM predictions WHERE data_flag IS NOT NULL').fetchone()[0]
+        add('PASS', '[4] 数值健康', '%s: 除权污染标记 %d 笔（其 chg/correct 已剔除）' % (name, nf))
+    add('PASS', '[4] 数值健康', '%s: 越界检查完成' % name)
+
+    # [5] 血缘
+    random.seed(20260101)
+    pool = db.execute('SELECT ts_code,T_day,price_T FROM predictions').fetchall()
+    pick = random.sample(pool, min(sample_n, len(pool)))
+    bad = []
+    for code, day, pt in pick:
+        rc = raw.execute('SELECT close FROM raw_daily WHERE ts_code=? AND trade_date=?', (code, day)).fetchone()
+        if not rc or rc[0] is None or pt is None or abs(rc[0] - pt) > 0.02:
+            bad.append((code, day, pt, rc[0] if rc else None))
+    if bad:
+        add('WARN', '[5] 血缘', '%s: 抽查 %d 笔，%d 笔 price_T 与 raw_daily 不一致 %s' % (name, len(pick), len(bad), bad[:3]))
+    else:
+        add('PASS', '[5] 血缘', '%s: 抽查 %d 笔 price_T ↔ raw_daily.close 全部一致' % (name, len(pick)))
+
+    # [7] 时效
+    latest_raw = raw.execute('SELECT MAX(trade_date) FROM raw_daily').fetchone()[0]
+    latest_db = db.execute('SELECT MAX(T_day) FROM predictions').fetchone()[0]
+    if latest_db != latest_raw:
+        add('WARN', '[7] 时效', '%s: 库内最新 %s 落后 raw_daily 最新 %s' % (name, latest_db, latest_raw))
+    else:
+        add('PASS', '[7] 时效', '%s: 库内最新 = raw 最新 = %s' % (name, latest_db))
+
+    db.close()
+    return set(cols)
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--pool', default='all', choices=['tech', 'medical', 'all'])
+    ap.add_argument('--sample', type=int, default=20, help='血缘抽查笔数')
+    ap.add_argument('--quiet', action='store_true')
+    args = ap.parse_args()
+
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
+    t0 = time.time()
+    print('=== chip-deep 数据质量门禁 v1.0 ===')
+    print('时间: %s' % time.strftime('%Y-%m-%d %H:%M:%S'))
+
+    raw = sqlite3.connect(RAW_DB)
+    cal_all = [x[0] for x in raw.execute('SELECT cal_date FROM raw_cal WHERE is_open=1 ORDER BY cal_date')]
+    pools = ['tech', 'medical'] if args.pool == 'all' else [args.pool]
+
+    schemas = {}
+    for p in pools:
+        # 只检查该池实际覆盖的日期区间
+        db = sqlite3.connect(pool_db(p))
+        d0 = db.execute('SELECT MIN(T_day), MAX(T_day) FROM predictions').fetchone()
+        db.close()
+        cal = [d for d in cal_all if d0[0] <= d <= d0[1]] if d0[0] else cal_all
+        schemas[p] = check_pool(p, raw, cal, args.sample, args.quiet)
+
+    # [6] schema 一致性
+    if len(schemas) == 2 and all(schemas.values()):
+        a, b = schemas['tech'], schemas['medical']
+        only_a, only_b = a - b, b - a
+        if only_a or only_b:
+            add('FAIL', '[6] schema', '双池列名不一致 tech独有=%s medical独有=%s' % (sorted(only_a), sorted(only_b)))
+        else:
+            add('PASS', '[6] schema', '双池 predictions 列名完全一致（%d 列）' % len(a))
+
+    raw.close()
+
+    if not args.quiet:
+        print('\n=== 检查明细 ===')
+        for lv, sec, msg in results:
+            print('  [%-4s] %s %s' % (lv, sec, msg))
+
+    fails = [r for r in results if r[0] == 'FAIL']
+    warns = [r for r in results if r[0] == 'WARN']
+    print('\n=== 总结 ===')
+    print('  PASS=%d  WARN=%d  FAIL=%d  (%.1fs)' % (
+        len([r for r in results if r[0] == 'PASS']), len(warns), len(fails), time.time() - t0))
+    for lv, sec, msg in fails:
+        print('  !! %s %s' % (sec, msg))
+    return 1 if fails else 0
+
+if __name__ == '__main__':
+    sys.exit(main())
