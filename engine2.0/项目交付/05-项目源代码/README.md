@@ -126,7 +126,7 @@ python -m chipdeep.apps.run_daily --pool tech    # 包内直接调用
 
 ## 四、依赖
 
-见 `../requirements.txt`。核心：`tushare` / `pandas` / `numpy` / `matplotlib` / `toml`
+见 `../../requirements.txt`。核心：`tushare` / `pandas` / `numpy` / `matplotlib` / `toml`
 
 ## 五、版本控制约定
 

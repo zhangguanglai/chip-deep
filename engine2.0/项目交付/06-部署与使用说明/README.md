@@ -1,6 +1,6 @@
 # 部署与使用说明
 
-**版本**：v2.9.1 ｜ **日期**：2026-10-03
+**版本**：v2.9.2 ｜ **日期**：2026-10-04
 **完整使用说明**：`../../README.md` ｜ **运维手册**：`../../chip_deep_ops_manual.md`
 
 ---
@@ -112,7 +112,7 @@ python backtest_guard.py --pool tech --splits auto        # 多切分点矩阵
 |:--|:--|
 | `data/raw_data.db` | 原始缓存（1.6 GB，不入库） |
 | `data/tech.db` / `data/medical.db` | 输出库（不入库） |
-| `configs/` | **池配置唯一权威** |
+| `chipdeep/config/` | **池配置唯一权威** |
 | `schema/` | DDL 落盘（结构变更须同步） |
 | `docs/` | 方法论 / 分析 / 报告存档 |
 
