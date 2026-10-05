@@ -42,7 +42,7 @@ def chip_chart(ts_code, name=None, days=10):
                 tdays.insert(0, td)
                 if len(tdays) >= days:
                     break
-        except Exception:
+        except Exception:  # noqa: BLE001 - 单日筹码缺失则跳过该日，继续向前取满 days 天
             continue
     tdays = tdays[-days:]
     

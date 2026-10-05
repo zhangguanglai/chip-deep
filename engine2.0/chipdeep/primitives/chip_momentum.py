@@ -1,6 +1,8 @@
 """chip_momentum.py — 11帧/6帧筹码迁移分析 v1.0.0"""
 import numpy as np
 
+from chipdeep.config.params import TECH_CHIPS
+
 # ── 模式枚举 ──
 PATTERNS = {
     'accumulate':  'build',       # 主力建仓
@@ -88,31 +90,38 @@ def _slope_window(arr):
 # ── 模式分类 ──
 def classify_pattern(traj, horizon=10, thresholds=None):
     """基于轨迹特征识别主力操盘模式.
-    
+
     traj: extract_trajectory() 返回的字典
-    horizon: 10 for D1_10d, 5 for D1_5d
+    horizon: **不参与计算**，仅标注窗口（10=11 帧 / 5=6 帧）；分类由帧序列长度决定
+    thresholds: 阈值覆盖映射；None 时使用唯一权威
+        `chipdeep.config.params.TECH_CHIPS`。
+
+    注（v3.0）：原实现在此函数内自带一份默认字典，又对同一参数用
+    `.get("w_wide_acc", 1.3)` 兜底 —— 同一参数**两个默认值**（2.0 / 1.3）。
+    现改为「单一权威 + 调用方局部覆盖」，部分键的 dict 也安全。
     返回: pattern_key
     """
+    _t = TECH_CHIPS.as_dict()
+    if thresholds:
+        _t.update(thresholds)
     p_slope = _slope_window(traj['peak_price'])
     cgs = _slope_window(traj['wac'])  # 10日WAC变化率 = 成本移速
     w_wide = traj['width'][-1] / max(traj['width'][0], 0.01)
-    
-    if thresholds is None:
-        thresholds = {"drive_up_slope": 0.10, "peak_roc": 0.03, "swap_slope": 0.02,
-                      "w_wide_drive": 1.5, "w_wide_acc": 2.0, "w_wide_wash": 0.85  }
-    # Apply pool-specific defaults
-    _drv_slope = thresholds.get("drive_up_slope", 0.10)
-    _peak_roc = thresholds.get("peak_roc", 0.03)
-    _swap_slope = thresholds.get("swap_slope", 0.02)
-    _w_drive = thresholds.get("w_wide_drive", 1.5)
-    _w_acc = thresholds.get("w_wide_acc", 1.3)
-    _w_wash = thresholds.get("w_wide_wash", 0.85)
-    
-    # 检测高位派发: 先涨后跌
+
+    _drv_slope = _t["drive_up_slope"]
+    _peak_roc = _t["peak_roc"]
+    _swap_slope = _t["swap_slope"]
+    _w_drive = _t["w_wide_drive"]
+    _w_acc = _t["w_wide_acc"]
+    _w_wash = _t["w_wide_wash"]
+
+    # 检测高位派发: 先涨后跌（阈值原先硬编码在此，现纳入 params 以便池级调参）
     mid = len(traj['peak_price']) // 2
     p_first_half = _slope(traj['peak_price'][:mid+1])
     p_second_half = _slope(traj['peak_price'][mid:])
-    if p_first_half > 0.03 and p_second_half < -0.02 and w_wide > 1.3:
+    if (p_first_half > _t["dist_first_half_slope"]
+            and p_second_half < _t["dist_second_half_slope"]
+            and w_wide > _t["dist_w_wide"]):
         return 'distribute'
     
     # 浮筹清除: 成本不动 + 宽度收缩

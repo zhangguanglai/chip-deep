@@ -1,5 +1,27 @@
 # chip-deep engine2.0 — 架构设计文档 (v2.9)
 
+> ## ⚠️ 本文档已过期（v3.0.0 起）
+>
+> 本文描述的是 **v2.9 时期**的架构。2026-10-04 的 v3.0.0 "方案 A" 重构已改变以下事实，
+> **请以代码与下列文档为准**：
+>
+> | 本文档中的说法 | v3.0.0 实际 |
+> |:--|:--|
+> | `configs/tech.py`、`configs/medical.py` | 实际路径为 `chipdeep/config/*.py`（本文档从未存在过 `configs/`） |
+> | 数值参数在 `core.py` 的 `C` 字典 | 已统一到 `chipdeep/config/params.py`（唯一权威） |
+> | DDL 在 `schema/*.sql`（人工维护） | `schema/*.sql` 现在是**被执行**的唯一 DDL 权威（`storage/schema.py`） |
+> | `raw_data.py` 内联建表 | 已删除；连接/事务/建库统一到 `storage/db.py` + `tools/init_db.py` |
+> | `db_writer` 用 `INSERT OR REPLACE` | 改为 `ON CONFLICT DO UPDATE`（原写法会清空 14 列，含全部回测标签） |
+> | §二 的 21 个模块行数 | **19 个错误**（重新用 `ast` 量测：`core.py` 949 行、`analyze()` 621 行、`backtest_guard.py` 394 行、非 `__init__` 模块 25 个 / 4,365 行） |
+> | §一/§七 "tests 38 项"、`test_static` 12 项 | 现为 **76 项**（static 13 / star_rules 20 / contract 8 / golden 3 / **guards 21** / **data_safety 11**） |
+> | §八 ADR-3"禁止裸 except" | 该防线实测**恒真**（只查 `except:`，18 处 `except Exception: pass` 全部放行）；语义守卫见 `tests/test_guards.py` |
+> | "回测输出与重构前逐字段一致" | 当时**无法验证**：基线只覆盖 18/86 字段，而失效字段恰在未覆盖的 69 个之中（见评审 §6.3） |
+>
+> **权威文档**：
+> * 代码评审（6 个 P0 / 20 个 P1 + 防线实测台账）→ [`docs/analysis/code_review_20261004.md`](docs/analysis/code_review_20261004.md)
+> * 重构架构方案（步 0–6、目标架构、验收标准）→ [`docs/analysis/refactor_plan_20261004.md`](docs/analysis/refactor_plan_20261004.md)
+> * 本次实施报告（行为变更台账 + 验收证据）→ [`docs/analysis/refactor_impl_20261004.md`](docs/analysis/refactor_impl_20261004.md)
+
 **更新**: 2026-10-04 | **代码规模**: 22 个模块 / 约 3,900 行 | **数据**: raw 1.6 GB + 两池各 381 天
 **上一版**: v2.7 架构文档（见 `archive/v2.7/` 与 git 历史）
 

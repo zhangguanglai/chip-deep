@@ -1,6 +1,10 @@
--- chip-deep predictions 表 schema（权威参考）
--- 导出日期: 2026-09-20 | 数据截止: 20260918
+-- chip-deep predictions 表 schema（**唯一 DDL 权威**）
+-- 导出日期: 2026-09-20 | 数据截止: 20260918 | v3.0 起由 chipdeep/storage/schema.py 执行
+--
 -- 适用: data/tech.db 与 data/medical.db（两池列名一致，52 列）
+--
+-- 【v3.0 变更】加入 IF NOT EXISTS 以便幂等执行（本文件由代码执行，不再只是文档）。
+--   DDL 只此一处；storage/raw_data.py 曾内联一份 raw 表 DDL，已删除。
 --
 -- 【已知废弃列】无生产者、无消费者，保留仅为兼容历史记录：
 --   struct      —— 全表为空串，core.py 已改由 struct_short 承载
@@ -15,9 +19,11 @@
 --   data_flag    TEXT    —— 数据质量标记；'adj_break' = 除权/异常价格跳变污染
 --                            （其 chg5/chg10/correct5/correct10 已置 NULL 剔除出统计）
 --
--- 注意: DB 内即为权威实现；本文件经格式整理并补充注释，变更请同步两处。
+-- 【v3.0 列归属】db_writer.SIGNAL_COLUMNS（38 列，信号）与
+--   labels.LABEL_COLUMNS（4 列，回测标签）分属两个模块**独占**写入，
+--   任何一方都不得以 INSERT OR REPLACE 方式写入整行，否则会清空对方（见 P0-1）。
 
-CREATE TABLE predictions(
+CREATE TABLE IF NOT EXISTS predictions(
   run_id TEXT PRIMARY KEY,
   ts_code TEXT NOT NULL,
   T_day TEXT NOT NULL,
@@ -72,7 +78,10 @@ CREATE TABLE predictions(
   data_flag TEXT
 );
 
-CREATE INDEX idx_struct ON predictions(struct);
-CREATE INDEX idx_stars ON predictions(stars);
-CREATE INDEX idx_fused ON predictions(fused_signal);
-CREATE INDEX idx_Tday ON predictions(T_day);
+CREATE INDEX IF NOT EXISTS idx_struct ON predictions(struct);
+CREATE INDEX IF NOT EXISTS idx_stars ON predictions(stars);
+CREATE INDEX IF NOT EXISTS idx_fused ON predictions(fused_signal);
+CREATE INDEX IF NOT EXISTS idx_Tday ON predictions(T_day);
+-- v3.0: 回测/标签重建按 (T_day) 与 (ts_code,T_day) 过滤，补齐主键以外的常用访问路径
+CREATE INDEX IF NOT EXISTS idx_code_day ON predictions(ts_code, T_day);
+CREATE INDEX IF NOT EXISTS idx_labels ON predictions(correct10, T_day);

@@ -27,11 +27,9 @@ import argparse
 import os
 import sqlite3
 import statistics as st
-import sys
-from chipdeep.paths import ROOT
 
-if ROOT not in sys.path:
-    pass
+from chipdeep.storage.log_setup import ensure_stdout_utf8
+
 # (显示名, SQL 条件)；按星级从宽到严
 BUCKETS = [
     ("≥1★", "stars >= 1"),
@@ -41,7 +39,7 @@ BUCKETS = [
 ]
 
 def pool_info(pool):
-    """返回 (db_path, 池标的数) —— 配置来自 configs/（单一权威）"""
+    """返回 (db_path, 池标的数) —— 配置来自 chipdeep/config/（单一权威）"""
     if pool == "tech":
         from chipdeep.config.tech import DB, CODES
         return DB, len(CODES)
@@ -72,21 +70,29 @@ def check(pool, max_pos):
         print("  [跳过] %s：数据库不存在 %s" % (pool, db))
         return 0
     con = sqlite3.connect(db)
+    cols = [r[1] for r in con.execute("PRAGMA table_info(predictions)")]
+    # 与 verify_data_quality 的口径保持一致：除权污染行（data_flag）不计入容量
+    flag = " AND data_flag IS NULL" if "data_flag" in cols else ""
     total_days = con.execute("SELECT COUNT(DISTINCT T_day) FROM predictions").fetchone()[0]
     print("=== 容量检查：%s 池（%d 只 / %d 个交易日）===" % (pool, n_pool, total_days))
+    if flag:
+        nf = con.execute("SELECT COUNT(*) FROM predictions WHERE data_flag IS NOT NULL").fetchone()[0]
+        print("  （已剔除 %d 笔除权污染标记记录）" % nf)
     print("  %-6s %5s %5s %5s %5s %5s %6s   %s"
           % ("桶", "天数", "中位", "均值", "P10", "P90", "最大", "可执行性"))
     over = 0
     for label, cond in BUCKETS:
         ns = sorted(n for _, n in con.execute(
-            "SELECT T_day, COUNT(*) FROM predictions WHERE %s GROUP BY T_day" % cond))
+            "SELECT T_day, COUNT(*) FROM predictions WHERE %s%s GROUP BY T_day" % (cond, flag)))
         if not ns:
             print("  %-6s %5d   —" % (label, 0))
             continue
+        # 分位下标做边界保护（原实现对 n<10 会取到越界/退化下标）
+        lo = ns[max(0, min(len(ns) - 1, int(0.1 * len(ns))))]
+        hi = ns[max(0, min(len(ns) - 1, int(0.9 * len(ns))))]
         med = int(st.median(ns))
         print("  %-6s %5d %5d %5.0f %5d %5d %6d   %s" % (
-            label, len(ns), med, sum(ns) / len(ns),
-            ns[int(0.1 * len(ns))], ns[int(0.9 * len(ns))], ns[-1],
+            label, len(ns), med, sum(ns) / len(ns), lo, hi, ns[-1],
             rating(med, n_pool, max_pos, len(ns), total_days)))
         if med > max_pos:
             over += 1
@@ -104,10 +110,7 @@ def main():
     ap.add_argument("--max-positions", type=int, default=10,
                     help="每日可接受的持仓上限（默认 10）")
     args = ap.parse_args()
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except (AttributeError, ValueError):
-        pass
+    ensure_stdout_utf8()          # 统一入口（原为本地 reconfigure + except pass）
     pools = ["tech", "medical"] if args.pool == "all" else [args.pool]
     for p in pools:
         check(p, args.max_positions)

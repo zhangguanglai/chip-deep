@@ -2,7 +2,10 @@
 
 A股**筹码动能**监控引擎：基于 Tushare 的筹码分布（cyq_chips / cyq_perf）计算主力吸筹/派发动能，按**星级**输出每日信号，并保留完整回测飞轮。
 
-当前为 **v2.9.1**（科技 / 医疗双池）。
+当前为 **v3.0.0**（科技 / 医疗双池）。v3.0.0 是"**方案 A：止血 + 冻结**"重构——
+数据安全（标签不再被重扫清空）、导入纯度（无凭据也能跑测试）、路径与配置收敛。
+实现说明与验收证据见 [`docs/analysis/refactor_impl_20261004.md`](docs/analysis/refactor_impl_20261004.md)，
+代码评审见 [`docs/analysis/code_review_20261004.md`](docs/analysis/code_review_20261004.md)。
 
 > ### ⚠️ 有效性声明（必读）
 > 本引擎的**信号有效性未被证实**。经 4 切分点 × 14 策略的稳健性复核，
@@ -26,15 +29,14 @@ python run_daily.py --pool tech       # 科技池 171 只 -> data/tech.db
 python run_daily.py --pool medical    # 医疗池 215 只 -> data/medical.db
 python run_daily.py --pool all        # 两池
 
-# 3) 生成批量报告
-python gen_batch_report.py 20260918                       # 科技池
-python -c "from gen_batch_report import generate; generate('20260918','medical')"
+# 3) 生成批量报告（v3.0.0 起 --report 真正生效）
+python run_daily.py --pool tech --report
 
 # 4) 个股深度报告
-python -c "from report import format_full_report; from core import analyze_one; print(format_full_report(analyze_one('688143.SH')))"
+python -c "from chipdeep import analyze_one, format_full_report; print(format_full_report(analyze_one('688143.SH')))"
 
 # 5) 走势图
-python price_trend_chart.py 688143.SH 10
+python -m chipdeep.apps.price_trend_chart 688143.SH 10
 ```
 
 ## 质量与防伪工具（**重要，勿跳过**）
@@ -71,33 +73,47 @@ python backtest_guard.py --pool tech --strategy sig_4 --offsets 20 --sims 2000
 ## 测试与 CI
 
 ```bash
-python engine2.0/tests/test_static.py       # 静态回归（14 项，仅标准库，<2s）
-python engine2.0/tests/test_star_rules.py   # 星级规则矩阵（20 项，纯函数）
-python engine2.0/tests/test_contract.py     # 返回值契约（5 项，静态部分 CI 可跑）
-python engine2.0/tests/test_golden.py       # 端到端黄金回归（需 data/*.db）
+# 全部 76 项；无需 TUSHARE_TOKEN，也无需第三方依赖（缺失时相关用例自动跳过）
+python tests/test_guards.py        # 语义守卫 + mutation 自检（21 项，仅标准库）
+python tests/test_data_safety.py   # 数据安全回归（11 项，临时小库，不碰 data/）
+python tests/test_static.py        # 静态回归（13 项，仅标准库）
+python tests/test_star_rules.py    # 星级规则矩阵（20 项，纯函数）
+python tests/test_contract.py      # 返回值契约：键 + 类型 + schema（8 项）
+python tests/test_golden.py        # 黄金基线覆盖 + 端到端回归（3 项，需 data/*.db）
+
+# 改动 core.py 之前：强制黄金回归**不可跳过**（否则它会静默 skip，安全网形同不存在）
+CHIPDEEP_REQUIRE_GOLDEN=1 python tests/test_golden.py
+python tests/regen_golden.py --dry-run   # 查看行为差异（不写文件）
 ```
 
 | 项 | 说明 |
 |:--|:--|
-| `tests/test_static.py` | 静态回归：符号存在性 / 裸 except / 配置单一来源 / schema / **相对路径禁令** / **密钥禁令** |
-| `tests/test_star_rules.py` | `core.base_stars()` 规则矩阵 —— 策略核心规则可被独立测试 |
-| `tests/test_contract.py` | **返回值契约**：返回字段 ⊆ `models.SignalResult` 声明（双向），必备字段齐全 |
-| `tests/test_golden.py` | `analyze_one` 输出必须与 `tests/golden_baseline.json` 逐字段一致 —— **重构安全网** |
-| `models.py` | `SignalResult` 契约（90 字段 TypedDict）+ `REQUIRED_FIELDS` |
-| `requirements.txt` | 运行依赖声明 |
-| `.github/workflows/ci.yml` | push / PR 自动跑 `compileall` + 静态测试 |
+| `tests/test_guards.py` | **语义守卫**：静默吞异常（AST，非字符串匹配）/ 路径权威（禁止 `__file__` 推导）/ 重复 dict 键 / 惰性门面；每条守卫都带 **mutation 自检**（故意写坏必须报警） |
+| `tests/test_data_safety.py` | 把"不可逆数据损失"固化为断言：upsert 不得清空标签、单事务写入、空目录建库可复现、标签语义 |
+| `tests/test_static.py` | 符号存在性 / 裸 except / 配置单一来源 / schema 列名与列数 |
+| `tests/test_star_rules.py` | `core.base_stars()` 规则矩阵 |
+| `tests/test_contract.py` | 返回字段 ⊆ `models.SignalResult`（双向）**＋ 类型一致** ＋ 写入列 ⊆ schema |
+| `tests/test_golden.py` | `analyze_one` 与基线**逐字段（89/例）**一致 + **基线覆盖全部产出字段**的断言 |
+| `models.py` | `SignalResult` 契约（91 字段 TypedDict）+ `REQUIRED_FIELDS` |
+| `.github/workflows/ci.yml` | push / PR 自动跑 `compileall` + **全部 6 个测试文件** |
 
-**已建立的回归防线**：
+**已建立的回归防线**（v3.0.0 起每条都经过"能否被绕过"的实测）：
 
-| 编号 | 防线 | 背景 |
+| 编号 | 防线 | 背景 / v3.0.0 修正 |
 |:--|:--|:--|
-| P0-A | 包级导出符号必须真实存在（AST 校验） | 原 `__init__.py` 引用了 4 个不存在的符号 |
-| P0-B | 全项目禁止裸 `except`；`run_daily` 必须收集分析错误 | `except: pass` 曾使 5 个交易日的信号**静默消失** |
-| P0-C | 池配置单一来源（`CGS_STRONG` 不得本地重复定义） | 同一参数曾在两处取不同值（5 vs 10） |
-| P1 | 禁止相对路径访问 `data/`（须 `os.path.join(__file__, ...)`） | 相对路径使 `turnover_today` 从非项目目录运行时**静默变 0** |
-| P1 | 禁止配置中出现明文密钥 | `config.toml` 曾含明文 Tushare token（且从未被读取） |
-| P1 | 返回值字段必须与 `SignalResult` 契约一致 | 90 字段巨型 dict 曾无任何契约约束 |
-| P1 | 所有组合层结论必须过 `backtest_guard.py` | 单一调仓日历曾产出从 −24.7% 到 +70.1% 的"结论" |
+| P0-A | 包级导出符号必须真实存在（AST，只查**顶层**定义，并校验 `__all__`） | 原防线不查 `__all__`，且递归进嵌套作用域（函数内局部名即可满足） |
+| P0-B | **静默吞异常**必须显式标注理由（`# noqa: BLE001 - <≥8 字说明>`），且有**数量棘轮** | ⚠️ 原防线只查裸 `except:`（全项目 0 处，**恒真**），18 处 `except Exception: pass` 全部放行 —— 这正是"turnover 静默为 0"能存活数月的原因。v3.0.0 起：识别 `pass`/`continue`/`return None`/`...` 四种"无可观测动作"形态、拒绝占位理由（`- x`/`- TODO`）、并设上限常数 `MAX_ANNOTATED_SILENT`，新增必须主动上调 |
+| P0-C | 池配置单一来源（`CGS_STRONG` 不得本地重复定义） | 保持 |
+| P1 | **路径权威**：`chipdeep/` 内除 `paths.py` 外禁止使用 `__file__`（含 `globals()['__file__']` 字符串形式） | ⚠️ 原防线用正则扫 `'data/`，并 `if "os.path.join" in line: continue` —— **恰好豁免**了 `core.py:816`/`report.py:28` 两个真缺陷（包化重构后静默失效）。根因是允许"自推位置"，现已从源头禁止 |
+| P1 | 禁止配置中出现明文密钥 | 保持（扫描范围待扩展到 `.py`/`.yaml`/`.env`） |
+| P1 | 返回值字段与**类型**必须与 `SignalResult` 一致 | v3.0.0 新增类型校验；原实现只比键名（`blr_weak: str` 实为 `bool` 也测不出） |
+| P1 | 写入列必须 ⊆ `schema/*.sql`，且信号列 ∩ 标签列 = ∅ | v3.0.0 新增。**唯一写库路径 `db_writer` 此前 0 测试** |
+| P1 | 所有组合层结论必须过 `backtest_guard.py` | 保持（工具未变；其方法学问题见评审报告 §3.1） |
+
+> **v3.0.0 关于"防线"的一条教训**：`docs/methodology/falsification_playbook.md` 的 8 条检查
+> 全部针对**策略结论**，没有一条针对**代码结论**。本次实测发现三条"看起来在守"的防线是恒真的
+> （见上表 ⚠️ 行）。建议补充**规则 9**：任何"防线已建立"的声明，必须伴随一次
+> **故意破坏该防线**的验证 —— 这正是 `tests/test_guards.py` 里 mutation 自检的由来。
 
 ---
 
@@ -107,17 +123,26 @@ python engine2.0/tests/test_golden.py       # 端到端黄金回归（需 data/*
 
 ```
 engine2.0/
-├── chipdeep/                  ★ Python 包（分 6 层）
-│   ├── paths.py               ★ 唯一路径权威（ROOT/DATA_DIR/RAW_DB/CONFIG_TOML）
+├── chipdeep/                  ★ Python 包（分 6 层 + 2 个叶子模块）
+│   ├── __init__.py            ★ 惰性门面（导入零副作用，PEP 562）
+│   ├── paths.py               ★ 唯一路径权威（ROOT/DATA_DIR/RAW_DB/CONFIG_TOML/pool_db）
+│   ├── version.py             ★ 唯一版本号权威
 │   ├── primitives/            原语层：chip_momentum · market_momentum · models
-│   ├── storage/               数据层：raw_data · provider · db_writer · log_setup
+│   ├── storage/               数据层：schema（DDL 权威）· db（连接/事务）
+│   │                                  raw_data · provider · db_writer（信号列）
+│   │                                  labels（标签列）· log_setup
 │   ├── engine/                引擎层：core（analyze + base_stars）
 │   ├── apps/                  应用层：run_daily · report · gen_batch_report · intraday
 │   │                                  price_trend_chart · chip_chart · add_stock
 │   ├── tools/                 工具层：backtest_guard · capacity_check · verify_data_quality
-│   │                                  download_today · backfill_tech_gaps · compute_grade
-│   ├── config/                配置层（唯一权威）：tech.py · medical.py
+│   │                                  download_today · backfill_tech_gaps
+│   │                                  init_db（建库）· rebuild_labels（标签重建）· compute_grade
+│   ├── config/                配置层（唯一权威）：params.py · tech.py · medical.py
 │   └── pools/                 池专属逻辑：medical_momentum
+
+> **列归属纪律（v3.0.0）**：`db_writer.SIGNAL_COLUMNS`（38 列）与
+> `labels.LABEL_COLUMNS`（4 列）由**两个模块分别独占**，且由测试断言二者不相交。
+> 此前 `INSERT OR REPLACE` 只写 38 列，会把其余 14 列（含全部回测标签）清成 NULL。
 │
 ├── run_daily.py               ┐
 ├── backtest_guard.py          │ 兼容入口（薄 wrapper）

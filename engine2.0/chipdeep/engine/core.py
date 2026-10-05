@@ -1,41 +1,67 @@
 """
-Core analysis engine. Main dependencies: tushare, numpy.
+Core analysis engine. Main dependencies: numpy, provider.
+
+v2.0.0（步2/步3）变更
+--------------------
+* **导入零副作用**：不再在模块级构造 Tushare 客户端（原 `pro = get_provider()`）。
+  无 `TUSHARE_TOKEN` 时导入本模块仍成功，测试因此可离线运行。
+* **参数唯一权威**：模块级 `C` 字典（19 个在用 + 3 个死参数）与
+  `chip_momentum` 的双默认阈值已合并到 `chipdeep.config.params`。
+* **路径唯一权威**：`dirname(__file__)/data` 改为 `chipdeep.paths`（该写法在
+  v2.9.2 包化后失效且被 `except` 吞掉，见 P0-2）。
 """
-import tushare as ts, os, numpy as np, json, sys, traceback, datetime, time
+import logging
+import os
+import sys
 from datetime import datetime as _dt
 
-# compute_grade removed: grade system deprecated
+import numpy as np
+
+from chipdeep.config.params import PARAMS as _P, chips_for_pool
+from chipdeep.paths import RAW_DB
 from chipdeep.primitives.chip_momentum import analyze_chip_momentum
 from chipdeep.primitives.models import SignalResult
-from chipdeep.paths import DATA_DIR
+from chipdeep.storage import db as _db
+from chipdeep.version import VERSION
 
-VERSION = "v1.0.0"
-try:
-    from chipdeep.storage.provider import get_provider; pro = get_provider()
-except ImportError:
-    pro = ts.pro_api(os.environ.get('TUSHARE_TOKEN', ''))
+__all__ = ["analyze", "analyze_one", "analyze_quick", "base_stars",
+           "auto_detect_today", "verify", "get_struct_direction", "VERSION"]
 
-# ======== CONFIG ========
-C = {
-    'D1_migration_strong': 15, 'D1_migration_mild': 5, 'D1_down_strength': 10,
-    'CI_k_high_low_price': 2, 'CI_k_mid_low_price': 6, 'CI_k_high': 3, 'CI_k_mid': 8,
-    'wr_warm': 60, 'wr_balanced': 40, 'wr_cold': 20,
-    'CGS_steep': 10, 'CGS_moderate': 3, 'CGS_crash': -5,
-    'os_overheat': 15, 'os_price_crash': -25,
-    'vol_surge': 2.0, 'vol_normal': 0.70,
-    # V-bottom reversal detection (v8.3.7)
-    'V_divergence_pct': 5,
-    'V_mig_str_5d': 15,
-    'V_vol_ratio': 1.2,
-    # v8 simplified weights: D1↑+D3↑ core, D7↓ auxiliary
-    'D1_weight': 2.5, 'D3_weight': 1.5, 'D7_weight': 0.5,
-}
+log = logging.getLogger(__name__)
+
+
+def _get_pro():
+    """惰性取 Provider 单例（导入本模块不再构造 Tushare 客户端）。"""
+    from chipdeep.storage.provider import get_provider
+    return get_provider()
+
+
+def _as_native(obj):
+    """numpy 标量 → 原生 Python 类型（递归）。
+
+    为什么需要（v3.0 发现）：`analyze()` 的返回值里有 15 个字段实际是
+    `np.float64`、以及若干 `np.bool_`（来自 numpy 比较式，例如 `BLR <= 50`
+    被 `and` 短路后原样返回）。后果：
+      * `json.dumps` 直接抛 `TypeError: Object of type bool is not JSON serializable`
+        —— 黄金基线**根本无法用全字段生成**（这正是它此前只有 18 个字段的原因之一）；
+      * 类型契约测试形同虚设（`isinstance(np.float64, float)` 恰为 True，
+        而 `np.bool_` 不是 `bool`）。
+    统一转成原生类型后，返回值可序列化、类型可断言，且数值**逐位不变**。
+    """
+    if isinstance(obj, np.generic):
+        return obj.item()
+    if isinstance(obj, dict):
+        return {k: _as_native(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_as_native(v) for v in obj]
+    return obj
+
 
 def auto_detect_today():
-    import sqlite3, os
-    _dt = __import__('datetime')
-    today_str = _dt.date.today().strftime('%Y%m%d')
-    db_path = os.path.join(DATA_DIR, 'raw_data.db')
+    import sqlite3
+    from datetime import date as _date
+    today_str = _date.today().strftime('%Y%m%d')
+    db_path = RAW_DB          # 唯一路径权威（原为 DATA_DIR 拼接）
     
     # Step 1: latest trading day from calendar
     raw = sqlite3.connect(db_path)
@@ -55,8 +81,8 @@ def auto_detect_today():
     
     # Step 3: cache incomplete — try quick API download (3s timeout)
     try:
-        import tushare as ts, os as _os
-        pro = ts.pro_api(_os.environ.get('TUSHARE_TOKEN', ''))
+        import tushare as ts
+        pro = ts.pro_api(os.environ.get('TUSHARE_TOKEN', ''))
         df = pro.daily(ts_code='600522.SH', start_date=latest_cal, end_date=latest_cal,
                        fields='ts_code,trade_date,open,high,low,close,vol,amount')
         if df is not None and len(df) > 0:
@@ -70,8 +96,9 @@ def auto_detect_today():
             raw2.close()
             if daily2 >= 170:
                 return latest_cal
-    except Exception:
-        pass
+    except Exception as exc:                  # noqa: BLE001 - 探测失败则回退到本地最新完整日
+        log.warning("auto_detect_today 快速探测失败（回退本地最新完整日）: %s: %s",
+                    type(exc).__name__, exc)
     
     # Step 4: API unavailable — fall back to last complete date
     raw3 = sqlite3.connect(db_path)
@@ -227,11 +254,12 @@ def _read_turnover(ts_code, td):
     turnover_chg = 0.0
     if len(td) >= 5:
         try:
-            trdb = __import__('sqlite3').connect(
-                os.path.join(DATA_DIR, 'raw_data.db'))
+            trdb = _db.raw()
             _qd = ','.join(['?'] * 5)
+            # ORDER BY 显式化：原实现依赖「PK 索引恰好升序」才让 _tr[-1] 等于最近一日，
+            # 属隐式契约（查询计划一变即静默取错日期）。
             _tr = [r[0] for r in trdb.execute(
-                'SELECT turnover_rate FROM raw_turnover WHERE ts_code=? AND trade_date IN (' + _qd + ')',
+                'SELECT turnover_rate FROM raw_turnover WHERE ts_code=? AND trade_date IN (' + _qd + ') ORDER BY trade_date',
                 [ts_code] + td[-5:]).fetchall() if r[0] is not None]
             if len(_tr) >= 3:
                 turnover_5d = sum(_tr) / len(_tr)
@@ -240,15 +268,15 @@ def _read_turnover(ts_code, td):
             # 5d avg vs 20d avg change
             _qd20 = ','.join(['?'] * 20)
             _tr20 = [r[0] for r in trdb.execute(
-                'SELECT turnover_rate FROM raw_turnover WHERE ts_code=? AND trade_date IN (' + _qd20 + ')',
+                'SELECT turnover_rate FROM raw_turnover WHERE ts_code=? AND trade_date IN (' + _qd20 + ') ORDER BY trade_date',
                 [ts_code] + td[-20:]).fetchall() if r[0] is not None]
             if len(_tr20) >= 10 and len(_tr) >= 3:
                 _avg20 = sum(_tr20) / len(_tr20)
                 if _avg20 > 0:
                     turnover_chg = round((turnover_5d / _avg20 - 1) * 100, 1)
-            trdb.close()
-        except Exception:                     # noqa: BLE001 - 换手率为辅助字段，缺失不阻断
-            pass
+        except Exception as exc:              # noqa: BLE001 - 换手率为辅助字段，缺失不阻断
+            # 不再静默：这里正是 paths.py 记载的「turnover 长期为 0 且无人发现」的入口
+            log.warning("换手率读取失败 %s: %s: %s", ts_code, type(exc).__name__, exc)
     return turnover_5d, turnover_today, turnover_chg
 
 def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_regime=None, _cgs_strong=10, _pool_id="tech") -> SignalResult:
@@ -261,14 +289,13 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     # v1.0.0: window-adaptive — use available data, not fixed 30T
     _tc_key = (_today, trade_days)
     if not hasattr(analyze, '_tc_cache'): analyze._tc_cache = {}
-    from chipdeep.storage.raw_data import TushareLocalProvider as _LP
-    _provider = _LP()
+    _provider = _get_pro()          # 单例（原为每标的 new 一个 provider）
     if _tc_key in analyze._tc_cache:
         td = analyze._tc_cache[_tc_key]
     else:
         # 日历窗口须足够长（>=30 交易日），否则 d_all[-6] 等索引越界
         _cal_start = '20250101'
-        df_cal = pro.trade_cal(exchange='SSE', start_date=_cal_start, end_date=_today)
+        df_cal = _provider.trade_cal(exchange='SSE', start_date=_cal_start, end_date=_today)
         td_all = sorted(df_cal[df_cal['is_open']==1]['cal_date'].tolist())
         # Take last trade_days that fall after the earliest available perf date
         td = td_all[-trade_days:] if len(td_all) >= trade_days else td_all
@@ -336,9 +363,9 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     bp_now = bp_frames[-1]
     bp_10d = bp_frames[0]
     _prices = [close_map.get(d_all[int(k)], close_now) for k in bp_keys]
-    _thresholds = None
-    if _pool_id == "medical":
-        _thresholds = {"drive_up_slope": 0.08, "peak_roc": 0.01, "swap_slope": 0.02, "w_wide_drive": 1.3, "w_wide_acc": 3.0, "w_wide_wash": 0.95}
+    # 池阈值来自唯一权威 chipdeep.config.params
+    # （原为内联字典 + chip_momentum 内的双默认值，见 params.py 说明）
+    _thresholds = chips_for_pool(_pool_id)
     _d1_new = analyze_chip_momentum(bp_frames, bins, _prices, horizon=10, thresholds=_thresholds)
 
     D1_dir = _d1_new['direction']
@@ -385,7 +412,7 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
         if lp2>=rp2: l2-=1; cp2+=lp2
         else: r2+=1; cp2+=rp2
     ci_w = bins[r2+1]-bins[l2] if r2+1<len(bins) else bins[-1]-bins[l2]
-    k_h, k_m = (C['CI_k_high_low_price'],C['CI_k_mid_low_price']) if close_now<20 else (C['CI_k_high'],C['CI_k_mid'])
+    k_h, k_m = (_P.ci_k_high_low_price,_P.ci_k_mid_low_price) if close_now<20 else (_P.ci_k_high,_P.ci_k_mid)
     D2_score = 1.0 if ci_w<step*k_h else (0.5 if ci_w<step*k_m else 0)
     
     # CI handover detection (v8.3.7): track 6-day CI trajectory
@@ -428,6 +455,7 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     cgs_direction = 'rising' if cgs_short > 3 else ('stable' if cgs_short > 1 else 'falling')
     # P0: cgs_price_divergence — cgs>=20 but price falling 2+ days
     _recent5 = [close_map.get(td[-(i+1)], 0) for i in range(5) if len(td) > i]
+    cgs_price_divergence = False      # 显式初始化（原用 `'x' in dir()` 反射判断，见 P1-11）
     if _recent5:
         _down_fn = lambda arr: sum(1 for i in range(1, len(arr)) if 0 < arr[i] < arr[i-1])
         _consecutive_down = _down_fn(list(reversed(_recent5)))
@@ -445,21 +473,21 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     
     # D4 — D1協同三檔評分
     if mig_up:
-        if cgs > C['CGS_steep']: D4_score = 0.5
-        elif cgs > C['CGS_moderate']: D4_score = 0.25
+        if cgs > _P.cgs_steep: D4_score = 0.5
+        elif cgs > _P.cgs_moderate: D4_score = 0.25
         else: D4_score = 0.25
     else:
-        if cgs > C['CGS_steep']: D4_score = 0
-        elif cgs < C['CGS_crash']: D4_score = 0
-        elif cgs > 0 and mig_str > C['D1_migration_mild'] and wr_now < 20:
+        if cgs > _P.cgs_steep: D4_score = 0
+        elif cgs < _P.cgs_crash: D4_score = 0
+        elif cgs > 0 and mig_str > _P.d1_migration_mild and wr_now < 20:
             D4_score = 0.5
         else: D4_score = 0.25
     
     os_val = (close_now/w_avg_now-1)*100
     
     os_price = (close_now/close_30d_max-1)*100
-    if os_val>C['os_overheat'] or (os_price<C['os_price_crash'] and os_val>-15): D5_score=0
-    elif os_price<C['os_price_crash']: D5_score=0.25
+    if os_val>_P.os_overheat or (os_price<_P.os_price_crash and os_val>-15): D5_score=0
+    elif os_price<_P.os_price_crash: D5_score=0.25
     elif abs(os_val)<=5: D5_score=0.5
     else: D5_score=0.25
     
@@ -494,9 +522,9 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     inf_5d_pv = int(sorted(valid_5d, key=lambda x: -x[0])[0][1]) if valid_5d else int(np.argmax(chg_5d))
     outf_5d_pv = int(np.argmin(chg_5d))
     mig_up_5d_pv = inf_5d_pv > outf_5d_pv
-    if mig_up_5d_pv and mig_str_5d > C['D1_migration_strong']: D1_5d_base = 2.0
-    elif mig_up_5d_pv and mig_str_5d > C['D1_migration_mild']: D1_5d_base = 0.25
-    elif not mig_up_5d_pv and mig_str_5d > C['D1_down_strength']: D1_5d_base = 0.25
+    if mig_up_5d_pv and mig_str_5d > _P.d1_migration_strong: D1_5d_base = 2.0
+    elif mig_up_5d_pv and mig_str_5d > _P.d1_migration_mild: D1_5d_base = 0.25
+    elif not mig_up_5d_pv and mig_str_5d > _P.d1_down_strength: D1_5d_base = 0.25
     else: D1_5d_base = 0
     if mig_str_5d > 30: D1_5d_conf = 1.0
     elif mig_str_5d > 15: D1_5d_conf = 0.75
@@ -512,9 +540,9 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
         outf_1d = int(np.argmin(chg_1d))
         mig_up_1d = inf_1d > outf_1d
         mig_str_1d = chg_1d[inf_1d] + abs(chg_1d[outf_1d])
-        if mig_up_1d and mig_str_1d > C['D1_migration_strong']: D1_1d_base = 2.0
-        elif mig_up_1d and mig_str_1d > C['D1_migration_mild']: D1_1d_base = 0.25
-        elif not mig_up_1d and mig_str_1d > C['D1_down_strength']: D1_1d_base = 0.25
+        if mig_up_1d and mig_str_1d > _P.d1_migration_strong: D1_1d_base = 2.0
+        elif mig_up_1d and mig_str_1d > _P.d1_migration_mild: D1_1d_base = 0.25
+        elif not mig_up_1d and mig_str_1d > _P.d1_down_strength: D1_1d_base = 0.25
         else: D1_1d_base = 0
         if mig_str_1d > 30: D1_1d_conf = 1.0
         elif mig_str_1d > 15: D1_1d_conf = 0.75
@@ -596,7 +624,7 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     vol_5d = np.mean([vol_map[d] for d in [d_d4,d_d3,d_d2,d_d1,d_today] if d in vol_map])
     vol_20d = np.mean([vol_map[d] for d in td[-20:] if d in vol_map])
     vol_ratio = vol_5d/vol_20d if vol_20d>0 else 1.0
-    D8_score = 0.25 if not mig_up else (0.5 if vol_ratio>C['vol_surge'] else (0.25 if vol_ratio>C['vol_normal'] else 0))
+    D8_score = 0.25 if not mig_up else (0.5 if vol_ratio>_P.vol_surge else (0.25 if vol_ratio>_P.vol_normal else 0))
     # Turnover 5-day avg（DB IO 已隔离到 _read_turnover）
     _turnover_5d, _turnover_today, _turnover_chg = _read_turnover(ts_code, td)
     
@@ -636,15 +664,15 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     price_trend_10d='上涨' if close_now>close_10d else '下跌'
     # 30日涨幅条件已从结构类型中剥离(移入延伸风险修正层)
     if price_trend_10d=='上涨' and mig_up:
-        if wr_now>=C['wr_warm']:
+        if wr_now>=_P.wr_warm:
             struct='锁仓拉升'
-        elif wr_now>=C['wr_balanced']:
+        elif wr_now>=_P.wr_balanced:
             struct='温和上涨'
-        elif wr_now>=C['wr_cold']:
+        elif wr_now>=_P.wr_cold:
             struct='偏冷收集'
         else:
             struct='冰点洗盘'
-    elif price_trend_10d=='下跌' and mig_up and wr_now<C['wr_balanced']:
+    elif price_trend_10d=='下跌' and mig_up and wr_now<_P.wr_balanced:
         struct='砸盘吸筹'
     elif price_trend_10d=='上涨' and not mig_up:
         struct='边拉边出'
@@ -692,14 +720,14 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
         # ❸ 5日D1向上+强度
         # ❸ 5日资金活跃: 价涨+强流动(方向可向上或向下——V底早期旧峰主导导致mig_down是正常特征)
         price_5d_up = price_chg_5d > 3  # 5日价涨>3%
-        mig_5d_active = mig_str_5d >= C['V_mig_str_5d']  # 强流动(不论方向)
+        mig_5d_active = mig_str_5d >= _P.v_mig_str_5d  # 强流动(不论方向)
         # ❹ 量能放大: vol_ratio >= V threshold AND vol_today > vol_yesterday
         vol_yesterday = vol_map.get(d_d1, 0)
         vol_today = vol_map.get(d_today, 0)
         vol_expanding = vol_today > vol_yesterday
-        vol_surge_ok = vol_ratio >= C['V_vol_ratio']
+        vol_surge_ok = vol_ratio >= _P.v_vol_ratio
         # All four conditions
-        if price_divergence > C['V_divergence_pct'] and close_now > ma5 and price_5d_up and mig_5d_active and vol_surge_ok and vol_expanding:
+        if price_divergence > _P.v_divergence_pct and close_now > ma5 and price_5d_up and mig_5d_active and vol_surge_ok and vol_expanding:
             struct = '砸盘吸筹'
             D1_intensity = max(D1_intensity, 1)  # 保底温和向上
             V_detected = True
@@ -712,12 +740,12 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     elif p5=='上涨' and not mig_up_5d:
         struct_short='短线诱多⚠️'; cap_short=2
     elif p5=='下跌' and mig_up_5d:
-        if wr_now<C['wr_cold']:
+        if wr_now<_P.wr_cold:
             struct_short='短线抄底🌱'; cap_short=4
         else:
             struct_short='短线分歧⇅'; cap_short=3
     elif p5=='下跌' and not mig_up_5d:
-        if wr_now>=C['wr_cold']:
+        if wr_now>=_P.wr_cold:
             struct_short='短线走弱↓'; cap_short=2
         else:
             struct_short='短线恐慌❄️'; cap_short=1
@@ -794,7 +822,7 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     
     # Boost tag: 3D quality enhancement (v2.4)
     boost_tag = None
-    _t5d = _turnover_5d if '_turnover_5d' in dir() else 0
+    _t5d = _turnover_5d
     _is_bear = _mr is not None and _mr < 0
     _is_bull = _mr is not None and _mr >= 0
     _cgs_val = cgs if cgs is not None else 0
@@ -806,14 +834,10 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
 
     _peak_fracture = False
     _peak_fracture_pct = 0.0
-    # Unified chip divergence (P1): max of peak_fracture, price-gap, wr_delta
     _price_gap = (close_now / peak_now_price - 1) * 100 if peak_now_price > 0 else 0
-    _wr_alarm = wr_delta_3d if abs(wr_delta_3d) > 20 else 0
-    chip_divergence = round(min(_peak_fracture_pct or 0, _price_gap), 1) if (_peak_fracture_pct or 0) < 0 or _price_gap < 0 else 0.0
     # Peak fracture: compare today vs yesterday peak from raw_data.db
     try:
-        import sqlite3 as _sq3
-        _rdb = _sq3.connect(os.path.join(os.path.dirname(__file__), "data", "raw_data.db"))
+        _rdb = _db.raw()   # 唯一路径权威；原为 dirname(__file__)/data，包化后指向不存在目录
         _prev_date = _rdb.execute("SELECT cal_date FROM raw_cal WHERE is_open=1 AND cal_date<? ORDER BY cal_date DESC LIMIT 1", (d_today,)).fetchone()
         if _prev_date:
             _prev_pk = _rdb.execute("SELECT price, percent FROM raw_chips WHERE ts_code=? AND trade_date=?", (ts_code, _prev_date[0])).fetchall()
@@ -827,8 +851,15 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
                     if _drop < -5:
                         _peak_fracture = True
                         _peak_fracture_pct = round(_drop, 1)
-    except Exception:
-        pass
+    except Exception as exc:              # noqa: BLE001 - 诊断字段，失败不影响主流程
+        # 原为静默 pass：包化重构后该路径全部失败却无人发现（P0-2）
+        log.warning("peak_fracture 计算失败 %s: %s: %s", ts_code, type(exc).__name__, exc)
+    # 统一筹码背离：取 peak_fracture 与 price-gap 中**更深**的负值（无背离则 0）。
+    # 注（v3.0.0）：该计算**必须在 try 之后** —— 原实现放在 try 之前，于是永远读到
+    # 初始值 `_peak_fracture_pct = 0.0`，这一维度实际是死代码（对抗性复核发现）。
+    # 同时删除死变量 `_wr_alarm`（算完从未使用），并把注释改成与代码一致的 min 语义。
+    chip_divergence = (round(min(_peak_fracture_pct, _price_gap), 1)
+                       if (_peak_fracture_pct < 0 or _price_gap < 0) else 0.0)
     # os-based signal enhancement (v2.5)
     _os_tag = ""
     if final_stars == 4 and os_val < -5:
@@ -844,7 +875,7 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
     if final_stars >= 5 and cgs is not None and cgs >= 30 and cgs_short is not None and cgs_short < 0:
         _cgs_peak = "cgs见顶⚠️"  # n=11 acc=45.5% vs baseline 58.8%
 
-    return {
+    return _as_native({
         'window_days': _actual_window,  # v1.0.0
         'data_date': d_today_str,
         'ts_code': ts_code, 'name': name, 'price': round(close_now,2),
@@ -852,26 +883,26 @@ def analyze(ts_code, trade_days=30, d_today_str=None, _preloaded=None, _market_r
         'D1': D1_intensity, 'D1_dir': D1_dir, 'D2': D2_score, 'D3': D3_score, 
         'D3_label': D3_label,
         'D7': D7_score, 'D7_label': D7_label, 'D7_override_note': D7_override_note,
-        'stars': final_stars, 'stars_str': '⭐'*final_stars, 'boost_tag': boost_tag if 'boost_tag' in dir() else None,
+        'stars': final_stars, 'stars_str': '⭐'*final_stars, 'boost_tag': boost_tag,
         'struct': struct, 'struct_short': struct_short, 'cap_short': cap_short, 'fast_decline': fast_decline, 'BLR': round(BLR),
         'mig_up': mig_up, 'cgs': round(cgs,1), 'os': round(os_val,1),
-        'vol_ratio': round(vol_ratio,2), 'turnover_5d': round(_turnover_5d, 1) if '_turnover_5d' in dir() else 0, 'turnover_today': round(_turnover_today, 2) if '_turnover_today' in dir() else 0, 'turnover_chg': _turnover_chg if '_turnover_chg' in dir() else 0.0, '_volumes': [round(vol_map.get(d,0),0) for d in td[-6:]] if 'vol_map' in dir() else [], 'ci_w': round(ci_w,1),
+        'vol_ratio': round(vol_ratio,2), 'turnover_5d': round(_turnover_5d, 1), 'turnover_today': round(_turnover_today, 2), 'turnover_chg': _turnover_chg, '_volumes': [round(vol_map.get(d,0),0) for d in td[-6:]], 'ci_w': round(ci_w,1),
         'wr_now': round(wr_now), 'blr_weak': blr_weak, 'blrc': round(blrc, 1),
         'mf_confidence': round(mf_score, 2), 'mf_level': mf_level,
         'mf_hhi': round(hhi, 2), 'mf_blr_div': round(blr_decline, 1),
         'mf_pv_ratio': round(pv_ratio, 2), 'mf_evidence': evidence,
         'mig_str_5d': round(mig_str_5d,1), 'mig_up_5d': mig_up_5d,
         'D1_5d': D1_5d_intensity, 'D1_5d_pattern': D1_5d_pattern, 'D1_5d_label': D1_5d_label, 'D1_5d_intensity': D1_5d_intensity, 'D1_5d_confidence': D1_5d_confidence, 'D1_5d_dir': D1_5d_dir, 'D1_1d': D1_1d,
-        'price_chg_5d': round(price_chg_5d,1), 'BLR_5d': round(BLR_5d),
+        'BLR_5d': round(BLR_5d),
         'peak_now_price': round(peak_now_price,1), 'peak_10d_price': round(peak_10d_price,1),
         'mig_speed': round(mig_speed,2), 'mig_label': mig_label, '_d_today': _actual_d_today, 'V_detected': V_detected, 'ci_note': ci_note, 'ci_handover': ci_handover_detected, 'struct_warning': struct_warning, # v1.0.0: market_regime = pool T-5 avg (NOT individual stock chg)
         'price_chg_5d': round(price_chg_5d, 2),  # individual, for reference only
         'D1_pattern': D1_pattern, 'D1_label': D1_label,
         'D1_intensity': D1_intensity, 'D1_confidence': D1_confidence,
         'd1_p_slope': _d1_new.get('p_slope', 0) or 0, 'd1_w_wide': _d1_new.get('w_wide', 0) or 0, 'd1_cgs_chip': _d1_new.get('cgs_chip', 0) or 0,
-        'weight_avg': round(w_avg_now, 2), 'recent_high': round(max(high_map.values()), 2), '_peak_fracture': _peak_fracture, '_peak_fracture_pct': _peak_fracture_pct, 'chip_divergence': chip_divergence, 'cgs_short': round(cgs_short,1), 'cgs_direction': cgs_direction, 'cgs_price_divergence': cgs_price_divergence if 'cgs_price_divergence' in dir() else False, 'cgs_tier': _cgs_tier if '_cgs_tier' in dir() else '', 'fresh_5': (final_stars==5 and cgs is not None and cgs>=10 and cgs<15), 'crash_day': _crash_day if '_crash_day' in dir() else False, 'os_tag': _os_tag if '_os_tag' in dir() else '', 'wr_surge': _wr_surge if '_wr_surge' in dir() else '', 'cgs_peak': _cgs_peak if '_cgs_peak' in dir() else '', '_pool_id': _pool_id, 'wr_delta_3d': round(wr_delta_3d,1), 'regime_5d': round(_mr, 2) if _mr is not None else round(price_chg_5d, 2),
+        'weight_avg': round(w_avg_now, 2), 'recent_high': round(max(high_map.values()), 2), '_peak_fracture': _peak_fracture, '_peak_fracture_pct': _peak_fracture_pct, 'chip_divergence': chip_divergence, 'cgs_short': round(cgs_short,1), 'cgs_direction': cgs_direction, 'cgs_price_divergence': cgs_price_divergence, 'cgs_tier': _cgs_tier, 'fresh_5': (final_stars==5 and cgs is not None and cgs>=10 and cgs<15), 'crash_day': _crash_day, 'os_tag': _os_tag, 'wr_surge': _wr_surge, 'cgs_peak': _cgs_peak, '_pool_id': _pool_id, 'wr_delta_3d': round(wr_delta_3d,1), 'regime_5d': round(_mr, 2) if _mr is not None else round(price_chg_5d, 2),
 
-    }
+    })
 
 def analyze_quick(ts_code):
     '''Quick analysis for batch use — returns dict with scores only, no dashboard'''
@@ -940,9 +971,12 @@ def analyze_one(ts_code_input, trade_days=30, d_today_str=None, _preloaded=None,
                 d1d_sig = '反转↑' if d1>=3 else ('偏多' if d1>=1 else ('偏空' if d1==0 else '向下'))
                 r['fused_signal']=fs; r['fused_note']=fn
                 r['short_aux']={'vol_ratio':round(r.get('vol_ratio',0),2),'vol_signal':vol_sig,'struct_5d':s5,'d1_1d':d1,'d1_1d_signal':d1d_sig}
-            except Exception: pass
+            except Exception as exc:      # noqa: BLE001 - 融合标签为附加信息，不影响主返回值
+                log.warning("fused_signal 计算失败 %s: %s: %s", ts_code_input,
+                            type(exc).__name__, exc)
             # grade removed: deprecated
             return r
     except Exception as e:
+        log.error("analyze_one 失败 %s: %s: %s", ts_code_input, type(e).__name__, e)
         return {"ts_code": ts_code_input, "error": str(e), "stars": 0}
 

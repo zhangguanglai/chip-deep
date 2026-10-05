@@ -57,7 +57,7 @@ def draw_chart(ts_code, days=10):
             if reg < 0: regime_str = "熊市 " + format(reg, ".2f") + "%"
             elif reg > 0: regime_str = "牛市 " + format(reg, ".2f") + "%"
             else: regime_str = "中性 0.00%"
-    except Exception:
+    except Exception:  # noqa: BLE001 - 图上标注为附加信息，失败不影响出图
         pass
 
     fig = plt.figure(figsize=(18, 10), facecolor="#f0f0f0")

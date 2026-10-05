@@ -14,12 +14,14 @@
 
 检查项:
     [1] 覆盖度   T_day vs raw_cal 交易日，缺口应为 0
-    [2] 完整性   核心列 NULL 率；回测字段填充率
+    [2] 完整性   核心列 NULL 率；回测字段填充率（**按"可打标"窗口**衡量，见 [8]）
     [3] 一致性   (ts_code,T_day) 重复、run_id 规范、correct5/chg5、correct10/chg10
     [4] 数值健康 price_T/stars/cgs/wr/regime_5d/chg 越界
     [5] 血缘     price_T vs raw_daily.close 抽样对账
     [6] schema   双池列名是否一致、关键列是否存在
     [7] 时效     库内最新 T_day vs raw_daily 最新交易日
+    [8] schema 漂移  schema/*.sql（唯一 DDL 权威）vs 实际 DB 列名/顺序
+    [9] 标签覆盖 已打标 / **可打标**（T+10 已在日历内）比例，<90% 判 FAIL
 """
 import argparse
 import os
@@ -27,9 +29,10 @@ import random
 import sqlite3
 import sys
 import time
-from chipdeep.paths import RAW_DB, ROOT
 
-RAW_DB = os.path.join(ROOT, 'data', 'raw_data.db')
+from chipdeep.paths import RAW_DB, pool_db
+from chipdeep.storage import schema as _schema
+from chipdeep.storage.log_setup import ensure_stdout_utf8
 
 # 必须 100% 有值的核心列
 CORE_COLS = ['ts_code', 'T_day', 'price_T', 'stars', 'cgs', 'wr', 'D1_pattern', 'regime_5d']
@@ -41,15 +44,73 @@ results = []   # (level, section, message)
 def add(level, section, msg):
     results.append((level, section, msg))
 
-def pool_db(name):
-    return os.path.join(ROOT, 'data', 'tech.db' if name == 'tech' else 'medical.db')
-
 def pool_codes(name):
     if name == 'tech':
         from chipdeep.config.tech import CODES
         return list(CODES)
     from chipdeep.config.medical import CODES as MEDICAL_CODES
     return list(MEDICAL_CODES)
+
+
+def check_schema_drift(name, db, kind='predictions'):
+    """[8] schema 文件（唯一 DDL 权威）vs 实际 DB。
+
+    重构前**没有任何检查**能做到这一点：`schema/*.sql` 不被任何代码执行，
+    也没有测试比对列名，因此"文件与库漂移"不可检测。
+    """
+    d = _schema.diff(db, kind)
+    if not any(d.values()):
+        exp = _schema.expected_columns(kind) if kind == 'predictions' else []
+        add('PASS', '[8] schema 漂移', '%s: 与 schema/%s 一致%s' % (
+            name, _schema.KINDS[kind], '（%d 列）' % len(exp) if exp else ''))
+        return
+    # 多余表只作 WARN（历史遗留表不影响正确性，但必须可见）
+    if d['extra_tables']:
+        add('WARN', '[8] schema 漂移',
+            '%s: 库中存在 schema 未声明的表 %s' % (name, d['extra_tables']))
+    hard = {k: v for k, v in d.items() if k != 'extra_tables'}
+    if any(hard.values()):
+        add('FAIL', '[8] schema 漂移',
+            '%s: 缺表=%s 缺列=%s 多列=%s 顺序不一致=%s' % (
+                name, d['missing_tables'] or '无',
+                d['missing_columns'] or '无', d['extra_columns'] or '无',
+                sorted(d['order_mismatch']) or '无'))
+
+
+def check_label_coverage(name, db, raw):
+    """[9] 标签覆盖率 —— 以**可打标行**为分母，尾部未到期不算缺失。
+
+    背景：`db_writer` 的 INSERT OR REPLACE 曾把标签清成 NULL（P0-1），
+    重扫还会先 delete_day，导致标签只减不增。原检查用"全表 90%"做 WARN，
+    既无法反映真实缺口，也不会 FAIL。
+
+    v3.0.0 补：**排除 `data_flag` 污染行** —— 按 schema 约定它们的 chg/correct
+    必须保持 NULL 以剔除出统计；若计入分母则永远到不了 100%。
+    """
+    cols = [r[1] for r in db.execute('PRAGMA table_info(predictions)')]
+    cond = ' WHERE data_flag IS NULL' if 'data_flag' in cols else ''
+    days = [r[0] for r in raw.execute(
+        "SELECT cal_date FROM raw_cal WHERE is_open=1 ORDER BY cal_date")]
+    idx = {d: i for i, d in enumerate(days)}
+    rows = db.execute("SELECT T_day, correct10 FROM predictions" + cond).fetchall()
+    able = 0
+    filled = 0
+    for t_day, c10 in rows:
+        i = idx.get(t_day)
+        if i is not None and i + 10 < len(days):
+            able += 1
+            if c10 is not None:
+                filled += 1
+    if able == 0:
+        add('WARN', '[9] 标签覆盖', '%s: 无可打标行（窗口不足）' % name)
+        return
+    rate = 100.0 * filled / able
+    msg = '%s: T+10 已打标 %d/%d 可打标行 = %.1f%%' % (name, filled, able, rate)
+    if rate < 90:
+        add('FAIL', '[9] 标签覆盖',
+            msg + '（<90%，跑 python -m chipdeep.tools.rebuild_labels 补齐）')
+    else:
+        add('PASS', '[9] 标签覆盖', msg)
 
 def check_pool(name, raw, cal, sample_n, quiet):
     path = pool_db(name)
@@ -78,10 +139,10 @@ def check_pool(name, raw, cal, sample_n, quiet):
     fill = db.execute(
         'SELECT ROUND(AVG(correct5 IS NOT NULL)*100,1), ROUND(AVG(correct10 IS NOT NULL)*100,1) FROM predictions'
     ).fetchone()
-    for col, rate in (('T+5', fill[0]), ('T+10', fill[1])):
-        if rate < 90:
-            add('WARN', '[2] 完整性', '%s: %s 回测填充率 %.1f%% (<90%%)' % (name, col, rate))
-    add('PASS', '[2] 完整性', '%s: 核心列 0 NULL，回测填充 T+5=%.1f%% T+10=%.1f%%' % (name, fill[0], fill[1]))
+    # 标签填充率由 [9] 以"可打标行"为分母**严格判定**（含 FAIL），此处仅作陈述，
+    # 避免同一问题被 WARN + FAIL 重复报两次。
+    add('PASS', '[2] 完整性', '%s: 核心列 0 NULL；回测填充 T+5=%.1f%% T+10=%.1f%%（判定见 [9]）'
+        % (name, fill[0], fill[1]))
 
     # 新增列抽查（v1.0 起持久化）
     cols = [r[1] for r in db.execute('PRAGMA table_info(predictions)')]
@@ -157,27 +218,29 @@ def main():
     ap.add_argument('--quiet', action='store_true')
     args = ap.parse_args()
 
-    try:
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
+    ensure_stdout_utf8()
 
     t0 = time.time()
-    print('=== chip-deep 数据质量门禁 v1.0 ===')
+    print('=== chip-deep 数据质量门禁 v3.0 ===')
     print('时间: %s' % time.strftime('%Y-%m-%d %H:%M:%S'))
 
     raw = sqlite3.connect(RAW_DB)
     cal_all = [x[0] for x in raw.execute('SELECT cal_date FROM raw_cal WHERE is_open=1 ORDER BY cal_date')]
     pools = ['tech', 'medical'] if args.pool == 'all' else [args.pool]
 
+    # [8] raw_data.db 的 schema 漂移（曾漏建 raw_turnover，使 turnover 静默为 0）
+    check_schema_drift('raw_data.db', raw, 'raw')
+
     schemas = {}
     for p in pools:
         # 只检查该池实际覆盖的日期区间
         db = sqlite3.connect(pool_db(p))
         d0 = db.execute('SELECT MIN(T_day), MAX(T_day) FROM predictions').fetchone()
-        db.close()
         cal = [d for d in cal_all if d0[0] <= d <= d0[1]] if d0[0] else cal_all
         schemas[p] = check_pool(p, raw, cal, args.sample, args.quiet)
+        check_schema_drift('%s.db' % p, db, 'predictions')
+        check_label_coverage('%s.db' % p, db, raw)
+        db.close()
 
     # [6] schema 一致性
     if len(schemas) == 2 and all(schemas.values()):

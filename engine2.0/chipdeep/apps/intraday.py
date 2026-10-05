@@ -35,7 +35,7 @@ def _sina_realtime(ts_code):
             'chg_pct': round((_price/_prev_close-1)*100, 2),
             'prev_close': _prev_close,
         }
-    except Exception:
+    except Exception:  # noqa: BLE001 - 新浪实时行情不可用时降级为 None，调用方回退到日线
         return None
 
 def analyze_intraday(ts_code_input, trade_days=30):
@@ -114,7 +114,7 @@ def analyze_intraday(ts_code_input, trade_days=30):
         dfb = pro.daily_basic(ts_code=ts_code, start_date=_today, end_date=_today,
                               fields='ts_code,trade_date,turnover_rate')
         if len(dfb) > 0: turnover = float(dfb.iloc[0]['turnover_rate'])
-    except Exception: pass
+    except Exception: pass  # noqa: BLE001 - 盘中可选字段（换手率/筹码/资金流）缺失则用默认值
     
     # cyq_perf
     wr_today = r_t1.get('wr', 50); w_avg_today = close_today
@@ -123,7 +123,7 @@ def analyze_intraday(ts_code_input, trade_days=30):
         if len(dfp) > 0:
             wr_today = float(dfp.iloc[0]['winner_rate'])
             w_avg_today = float(dfp.iloc[0]['weight_avg'])
-    except Exception: pass
+    except Exception: pass  # noqa: BLE001 - 盘中可选字段（换手率/筹码/资金流）缺失则用默认值
     
     # Moneyflow
     mf_net = 0.0
@@ -134,7 +134,7 @@ def analyze_intraday(ts_code_input, trade_days=30):
             mf_net = (float(r0.get('buy_elg_amount',0)) + float(r0.get('buy_lg_amount',0))
                       - float(r0.get('sell_elg_amount',0)) - float(r0.get('sell_lg_amount',0)))
             mf_net /= 10000
-    except Exception: pass
+    except Exception: pass  # noqa: BLE001 - 盘中可选字段（换手率/筹码/资金流）缺失则用默认值
     
     # Build result
     r = dict(r_t1)
@@ -224,7 +224,7 @@ def analyze_intraday(ts_code_input, trade_days=30):
         elif _sb: r['fused_signal']='🟡 波段看多'
         elif _brs: r['fused_signal']='🔴 全信号看空'
         else: r['fused_signal']='⚪ 观望'
-    except Exception:
+    except Exception:  # noqa: BLE001 - fused_signal 为展示性附加标签
         pass
     
     return r

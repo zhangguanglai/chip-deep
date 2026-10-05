@@ -1,31 +1,23 @@
+"""个股报告模块 — format_full_report(r) -> markdown
+
+演进: v1.0.0 五章结构 + 滚动分析 | v2.0.0 pattern+星级决策 | v2.1.0 多周期
+v3.0.0: 路径改由 chipdeep.paths 提供（原 dirname(__file__)/data 在包化后失效）
 """
-Individual stock report module.
-format_full_report(r) -> markdown string
-v1.0.0: 5-chapter structure + Ch6 rolling analysis + regime_5d
-"""
+import logging
 import sqlite3
+
 from chipdeep.engine.core import VERSION
-from chipdeep.primitives.market_momentum import _market_momentum
+from chipdeep.paths import pool_db
 
-"""
-Individual stock report module.
-v2.0.0 - pattern + star decision, no D1-D8 appendix
-"""
-import sqlite3
-
-"""
-Individual stock report module.
-v2.1.0 - multi-timeframe, regime_5d fixed, intuitive flow
-"""
-import sqlite3
+log = logging.getLogger(__name__)
 
 def _get_bt(pool_id, stars_int, horizon=5):
     """Read backtest stats from predictions table (T+5 or T+10 window).
     Returns {n, acc, avg, ok, bad} for the given star level."""
-    import sqlite3, os
+    import sqlite3
     try:
-        db_name = 'medical.db' if pool_id == 'medical' else 'tech.db'
-        db_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', db_name)
+        # 唯一路径权威；原为 dirname(__file__)/data，包化后指向不存在目录并被吞掉（P0-2）
+        db_path = pool_db(pool_id)
         fly = sqlite3.connect(db_path)
         if horizon > 5:
             corr, chg = 'correct10', 'chg10'
@@ -40,8 +32,10 @@ def _get_bt(pool_id, stars_int, horizon=5):
         fly.close()
         if r and r[0] >= 5:
             return {'n': r[0], 'acc': r[1], 'avg': r[2], 'ok': r[3], 'bad': r[4]}
-    except Exception:
-        pass
+    except Exception as exc:      # noqa: BLE001 - 报告为只读展示，回测数据缺失时降级
+        # 原为静默 pass：包化后该查询**永久失败**却无人发现（P0-2），故必须留痕
+        log.warning("回测统计读取失败 pool=%s stars=%s: %s: %s",
+                    pool_id, stars_int, type(exc).__name__, exc)
     return {'n':0,'acc':0,'avg':0,'ok':0,'bad':0}
 
 def format_full_report(r):

@@ -1,40 +1,43 @@
-"""chip-deep Analysis Engine — 模块目录（**非 Python 包**）
+"""chip-deep 分析引擎包入口（**惰性门面**，v3.0 · 步2）
 
-重要说明
---------
-目录名 `engine2.0` 含点号且以数字开头，**不是合法的 Python 标识符**，
-因此 `import engine2.0` 在语法层面就不可能成功 —— 本文件不会作为包被加载。
-
-本项目一律采用「sys.path 注入 + 绝对导入」：
-    from chipdeep.engine.core import analyze_one
-
-保留本文件的目的
+为什么是惰性门面
 ----------------
-1. 避免误导：原内容导入了 4 个**不存在**的符号，让读者误以为存在
-   signal_benchmarks / batch_report 等模块（详见下方修复记录）；
-2. 若将来将目录重命名为合法标识符（如 `engine2/`），本文件可立即作为包入口使用。
+v2.9 的 `__init__.py` 在模块级 `from chipdeep.engine.core import ...`，而 core 又在
+模块级构造 Tushare 客户端（`ts.pro_api(token)`，token 为空即抛异常）。
+后果：**导入包内任何东西都要先初始化网络客户端**，于是
 
-修复记录 (v2.9)
----------------
-原 __init__.py 的无效导出：
-  - signal_benchmarks.SIGNAL_BENCHMARKS / get_signal_benchmark / compute_signal_rank  (模块不存在)
-  - batch_report.print_ranked_table / print_stars_table / compute_fusion_tier          (模块不存在)
-  - report.save_report                                                                 (函数不存在)
-  - market_momentum.market_momentum                                                    (已更名 _market_momentum)
-以上均已移除/更正，并由 tests/test_static.py::TestPackageExports 静态守住。
+  * `import chipdeep.paths`（纯路径常量）也会失败；
+  * 需要凭据才能跑测试（`test_star_rules` 20 项、`test_contract` 5 项直接收集失败），
+    与 README"仅标准库、无需凭据"的声明矛盾。
+
+现在：`import chipdeep` 不做任何 IO/网络/DB；属性访问时才按需导入（PEP 562）。
+`_EXPORTS` 是显式映射表，供静态守卫断言"导出的符号真实存在"（tests/test_guards.py）。
 """
-import os as _os
-import sys as _sys
+from chipdeep.version import VERSION, __version__          # noqa: F401  (lazy 地重导出)
 
-_HERE = _os.path.dirname(_os.path.abspath(__file__))
-if _HERE not in _sys.path:
-    _sys.path.insert(0, _HERE)
+# 导出名 -> (模块路径, 模块内符号名)
+_EXPORTS = {
+    "analyze": ("chipdeep.engine.core", "analyze"),
+    "analyze_one": ("chipdeep.engine.core", "analyze_one"),
+    "VERSION": ("chipdeep.version", "VERSION"),
+    "verify": ("chipdeep.engine.core", "verify"),
+    "format_full_report": ("chipdeep.apps.report", "format_full_report"),
+    "market_momentum": ("chipdeep.primitives.market_momentum", "_market_momentum"),
+}
 
-from chipdeep.engine.core import analyze, analyze_one, VERSION, verify          # noqa: E402
-from chipdeep.apps.report import format_full_report                            # noqa: E402
-from chipdeep.primitives.market_momentum import _market_momentum as market_momentum  # noqa: E402
+__all__ = sorted(_EXPORTS)
 
-__all__ = [
-    "analyze", "analyze_one", "VERSION", "verify",
-    "format_full_report", "market_momentum",
-]
+
+def __getattr__(name):
+    """PEP 562：按需导入导出符号（导入本包不产生任何副作用）。"""
+    try:
+        modname, attr = _EXPORTS[name]
+    except KeyError:
+        raise AttributeError(
+            "module %r has no attribute %r" % (__name__, name)) from None
+    import importlib
+    return getattr(importlib.import_module(modname), attr)
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

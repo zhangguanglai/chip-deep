@@ -20,7 +20,6 @@
 """
 import ast
 import os
-import re
 import sys
 import unittest
 
@@ -85,7 +84,13 @@ class TestNoBareExcept(unittest.TestCase):
 
     裸 except 会捕获 BaseException（含 KeyboardInterrupt / SystemExit），
     导致 Ctrl+C 无法中断、进程无法正常退出。
-    核心路径（CORE_PATH）必须严格为 0；本测试覆盖**所有源文件**（排除 LEGACY/tests）。
+
+    ⚠️ v3.0 重要说明（诚实性修正）
+    -----------------------------
+    本测试**只**能拦住"裸 except:"（`except Exception: pass` 会全部放行）。
+    历史上正因如此，18 处静默吞异常在"防线全绿"的情况下长期存在。
+    "静默吞异常"的语义化检查（含 mutation 自检）已移至
+    `tests/test_guards.py::TestNoSilentExcept`；本测试保留为最低限度的语法约束。
     """
 
     def test_core_path_has_no_bare_except(self):
@@ -166,11 +171,16 @@ class TestPoolConfigSingleSource(unittest.TestCase):
                          "pools/config_medical.py 已废弃（v2.9.1 统一到 configs/），不应重新引入")
 
     def test_config_toml_has_no_medical_pool_section(self):
-        """防止死配置复活: config.toml 不应再含 [pools.medical]（旧值 50只/cgs=5 错误）。"""
-        import toml
-        cfg = toml.load(os.path.join(ROOT, "config.toml"))
+        """防止死配置复活: config.toml 不应再含 [pools.medical]（旧值 50只/cgs=5 错误）。
+
+        v3.0: 改用标准库 `tomllib`（Python ≥3.11）。原实现 `import toml` 需要第三方
+        依赖，与"静态测试仅用标准库、CI 无需安装依赖"的声明矛盾（CI 里必然 ImportError）。
+        """
+        import tomllib
+        with open(os.path.join(ROOT, "config.toml"), "rb") as fh:
+            cfg = tomllib.load(fh)
         self.assertNotIn("medical", cfg.get("pools", {}),
-                         "config.toml 不应含 [pools.medical]（权威在 configs/medical.py）")
+                         "config.toml 不应含 [pools.medical]（权威在 chipdeep/config/medical.py）")
 
 
 class TestCoreModulesImportable(unittest.TestCase):
@@ -218,39 +228,28 @@ class TestStaticIntegrity(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(ROOT, f)), "缺少 %s" % f)
 
     def test_predictions_schema_column_count(self):
-        with open(os.path.join(ROOT, "schema", "predictions.sql"), encoding="utf-8") as fh:
-            sql = fh.read()
-        m = re.search(r"CREATE TABLE predictions\((.*?)\n\);", sql, re.S)
-        self.assertIsNotNone(m, "schema/predictions.sql 未找到 CREATE TABLE predictions")
-        cols = [ln for ln in m.group(1).split("\n") if ln.strip() and not ln.strip().startswith("--")]
+        """列数与列名以 schema/*.sql（唯一 DDL 权威）为准。
+
+        v3.0：原实现用正则数 `CREATE TABLE predictions(...)` 里的行数，
+        只能数到 52 这个数字，既不知道列名也不知道顺序。现直接解析 DDL。
+        """
+        sys.path.insert(0, ROOT)
+        from chipdeep.storage import schema
+        cols = schema.expected_columns("predictions")
         self.assertEqual(len(cols), 52, "predictions 列数应为 52，实际 %d" % len(cols))
+        self.assertEqual(len(set(cols)), len(cols), "predictions 存在重复列名")
 
 
-class TestNoRelativeDataPaths(unittest.TestCase):
-    """禁止用相对路径访问 data/。
-
-    相对路径依赖 cwd：从非 engine2.0 目录运行时，`sqlite3.connect('data/xxx.db')`
-    会静默失败（曾使 turnover_today 静默变 0，被裸 except 掩盖）。
-    必须使用 os.path.join(os.path.dirname(__file__), 'data', ...)。
-    """
-
-    def test_no_relative_data_path_literal(self):
-        bad = []
-        for dirpath, dirnames, filenames in os.walk(ROOT):
-            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-            for fn in filenames:
-                if not fn.endswith(".py"):
-                    continue
-                p = os.path.join(dirpath, fn)
-                rel = os.path.relpath(p, ROOT).replace(os.sep, "/")
-                with open(p, encoding="utf-8") as fh:
-                    for i, line in enumerate(fh, 1):
-                        s = line.strip()
-                        if s.startswith("#") or "os.path.join" in line:
-                            continue
-                        if re.search(r"""['"]data/""", line):
-                            bad.append("%s:%d: %s" % (rel, i, s[:70]))
-        self.assertEqual(bad, [], "存在相对路径 data/ 字面量:\n  " + "\n  ".join(bad))
+# ── 已迁移：路径规则（v3.0）────────────────────────────────────
+# 原 `TestNoRelativeDataPaths` 已**删除**，因为它是"反向失效"的防线：
+#     if s.startswith("#") or "os.path.join" in line:
+#         continue
+# 这行恰好豁免了两个真缺陷（core.py:816 与 report.py:28 都用 os.path.join），
+# 而且该测试的文案把 `os.path.join(dirname(__file__), 'data', ...)` 当作
+# **正确做法**推荐 —— 正是包化重构后失效的那种写法。
+#
+# 规则现由 tests/test_guards.py::TestPathAuthority 以 AST 语义实现：
+#   chipdeep/ 内除 paths.py 外，任何 `__file__` 使用即 FAIL（含 mutation 自检）。
 
 
 class TestNoSecretsInConfig(unittest.TestCase):

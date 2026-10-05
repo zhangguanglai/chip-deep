@@ -1,125 +1,176 @@
-"""raw_data.py - Tushare local data warehouse v1.0.0 (WAL mode)"""
-import sqlite3, os, time, tushare as ts, datetime
-from chipdeep.paths import DATA_DIR
+"""raw_data.py - Tushare local data warehouse v2.0.0 (cache-first)
 
-DB_PATH = os.path.join(DATA_DIR, 'raw_data.db')
+v2.0.0（步1）变更
+-----------------
+1. **连接与 DDL 交给 `chipdeep.storage.db`**：原 `_get_db()` 每次调用都
+   `sqlite3.connect` + 5×`CREATE TABLE` + 2×`PRAGMA` + `commit`，而 `analyze()`
+   每标的约调用本模块 20 次 → 171 只/日 ≈ 3,400 次连接 / 16,800 条 DDL。
+   现改为进程内共享连接，DDL 只在首次连接时执行一次。
+2. **建表清单来自 `schema/raw_data.sql`**（唯一 DDL 权威）：原先的内联 DDL
+   漏建 `raw_turnover`，导致按代码重建的库必然让换手率静默为 0。
+3. **不再手动 `close()`**：连接归 `db` 模块管理（`db.close_all()` 统一回收）。
+4. **缓存覆盖不足时记 WARNING**：原实现只比较 `cached_end >= end_date`，
+   忽略 `start_date`，可能把 3 行缓存当成 30 日窗口的"完整"数据（P1-7）。
+   v2.0.0 不改写返回语义（避免影响既有回归），但会**显式告警**，不再静默。
+"""
+import logging
+import os
+import time
+
+import tushare as ts
+
+from chipdeep.paths import RAW_DB
+from chipdeep.storage import db as _db
+
+__all__ = ["TushareLocalProvider", "DB_PATH", "_get_db"]
+
+log = logging.getLogger(__name__)
+
+DB_PATH = RAW_DB
+
 
 def _get_db():
-    db = sqlite3.connect(DB_PATH)
-    db.execute('PRAGMA journal_mode=WAL')
-    db.execute('PRAGMA busy_timeout=5000')
-    db.execute('CREATE TABLE IF NOT EXISTS raw_daily (ts_code TEXT, trade_date TEXT, open REAL, high REAL, low REAL, close REAL, vol REAL, amount REAL, PRIMARY KEY (ts_code, trade_date))')
-    db.execute('CREATE TABLE IF NOT EXISTS raw_chips (ts_code TEXT, trade_date TEXT, price REAL, percent REAL, PRIMARY KEY (ts_code, trade_date, price))')
-    db.execute('CREATE TABLE IF NOT EXISTS raw_perf (ts_code TEXT, trade_date TEXT, weight_avg REAL, winner_rate REAL, PRIMARY KEY (ts_code, trade_date))')
-    db.execute('CREATE TABLE IF NOT EXISTS raw_basic (ts_code TEXT PRIMARY KEY, name TEXT, market TEXT, list_date TEXT, total_share REAL)')
-    db.execute('CREATE TABLE IF NOT EXISTS raw_cal (cal_date TEXT PRIMARY KEY, is_open INTEGER)')
-    db.commit()
-    return db
+    """兼容别名 —— 返回共享的 raw_data.db 连接（**不要 close**）。"""
+    return _db.raw()
+
+
+def _warn_short_cache(table, key_desc, cached_start, cached_end, want_start, want_end):
+    if str(cached_start) > str(want_start):
+        log.warning(
+            "%s 缓存起始 %s 晚于请求起始 %s（%s）：本次返回的是短窗口，"
+            "相关指标可能失真", table, cached_start, want_start, key_desc)
+
 
 class TushareLocalProvider:
+    """Tushare 本地缓存层。所有读写都经共享连接，DDL 只执行一次。"""
+
     def __init__(self, token=None):
         self._pro = ts.pro_api(token or os.environ.get('TUSHARE_TOKEN', ''), timeout=15)
-    
+
+    # ── 日历 ────────────────────────────────────────────────
     def trade_cal(self, exchange='SSE', start_date=None, end_date=None):
-        db = _get_db()
-        rows = db.execute('SELECT cal_date, is_open FROM raw_cal WHERE cal_date BETWEEN ? AND ?', (start_date, end_date)).fetchall()
+        con = _get_db()
+        rows = con.execute(
+            'SELECT cal_date, is_open FROM raw_cal WHERE cal_date BETWEEN ? AND ?',
+            (start_date, end_date)).fetchall()
         if len(rows) >= 10:
-            db.close()
             import pandas as pd
-            return pd.DataFrame(rows, columns=['cal_date','is_open'])
-        db.close()
+            return pd.DataFrame(rows, columns=['cal_date', 'is_open'])
         df = self._pro.trade_cal(exchange=exchange, start_date=start_date, end_date=end_date)
         if df is not None and len(df) > 0:
-            db2 = _get_db()
-            for _, r in df.iterrows():
-                db2.execute('INSERT OR IGNORE INTO raw_cal VALUES(?,?)', (r['cal_date'], int(r['is_open'])))
-            db2.commit(); db2.close()
+            with _db.transaction(con):
+                for _, r in df.iterrows():
+                    con.execute('INSERT OR IGNORE INTO raw_cal VALUES(?,?)',
+                                (r['cal_date'], int(r['is_open'])))
         return df
-    
+
+    # ── 标的静态信息 ────────────────────────────────────────
     def stock_basic(self, ts_code=None, fields=None):
-        db = _get_db()
+        """注：`fields` 仅为兼容旧签名，实际始终返回 raw_basic 的 5 列。"""
+        con = _get_db()
         if ts_code:
-            row = db.execute('SELECT * FROM raw_basic WHERE ts_code=?', (ts_code,)).fetchone()
+            row = con.execute('SELECT * FROM raw_basic WHERE ts_code=?', (ts_code,)).fetchone()
             if row:
-                db.close()
                 import pandas as pd
-                return pd.DataFrame([row], columns=['ts_code','name','market','list_date','total_share'])
-        db.close()
+                return pd.DataFrame([row], columns=['ts_code', 'name', 'market', 'list_date', 'total_share'])
         df = self._pro.stock_basic(ts_code=ts_code, fields='ts_code,name,market,list_date,total_share')
         if df is not None and len(df) > 0:
-            db2 = _get_db()
-            for _, r in df.iterrows():
-                db2.execute('INSERT OR REPLACE INTO raw_basic VALUES(?,?,?,?,?)', (r['ts_code'], r['name'], r.get('market',''), r.get('list_date',''), r.get('total_share',0)))
-            db2.commit(); db2.close()
+            with _db.transaction(con):
+                for _, r in df.iterrows():
+                    con.execute('INSERT OR REPLACE INTO raw_basic'
+                                '(ts_code,name,market,list_date,total_share) VALUES(?,?,?,?,?)',
+                                (r['ts_code'], r['name'], r.get('market', ''), r.get('list_date', ''),
+                                 r.get('total_share', 0)))
         return df
-    
+
+    # ── 日线 ────────────────────────────────────────────────
     def daily(self, ts_code=None, start_date=None, end_date=None, fields=None):
-        db = _get_db()
-        rows = db.execute('SELECT ts_code, trade_date, open, high, low, close, vol, amount FROM raw_daily WHERE ts_code=? AND trade_date BETWEEN ? AND ?', (ts_code, start_date, end_date)).fetchall()
-        cached_end = rows[-1][1] if rows else None
-        if len(rows) >= 3 and cached_end and str(cached_end) >= str(end_date):
-            db.close()
+        con = _get_db()
+        rows = con.execute(
+            'SELECT ts_code, trade_date, open, high, low, close, vol, amount FROM raw_daily '
+            'WHERE ts_code=? AND trade_date BETWEEN ? AND ? ORDER BY trade_date',
+            (ts_code, start_date, end_date)).fetchall()
+        if len(rows) >= 3 and rows[-1][1] >= str(end_date):
+            if rows[0][1] > str(start_date):
+                _warn_short_cache('raw_daily', '%s %s~%s' % (ts_code, start_date, end_date),
+                                  rows[0][1], rows[-1][1], start_date, end_date)
             import pandas as pd
-            return pd.DataFrame(rows, columns=['ts_code','trade_date','open','high','low','close','vol','amount'])
-        db.close()
+            return pd.DataFrame(rows, columns=['ts_code', 'trade_date', 'open', 'high', 'low',
+                                               'close', 'vol', 'amount'])
         df = self._pro.daily(ts_code=ts_code, start_date=start_date, end_date=end_date)
         if df is not None and len(df) > 0:
-            db2 = _get_db()
-            for _, r in df.iterrows():
-                db2.execute('INSERT OR IGNORE INTO raw_daily VALUES(?,?,?,?,?,?,?,?)', (r['ts_code'], r['trade_date'], float(r['open']), float(r['high']), float(r['low']), float(r['close']), float(r['vol']), float(r.get('amount',0))))
-            db2.commit(); db2.close()
+            with _db.transaction(con):
+                for _, r in df.iterrows():
+                    con.execute('INSERT OR IGNORE INTO raw_daily VALUES(?,?,?,?,?,?,?,?)',
+                                (r['ts_code'], r['trade_date'], float(r['open']), float(r['high']),
+                                 float(r['low']), float(r['close']), float(r['vol']),
+                                 float(r.get('amount', 0))))
         return df
-    
+
+    # ── 筹码分布 ────────────────────────────────────────────
     def cyq_chips(self, ts_code=None, trade_date=None):
-        db = _get_db()
-        rows = db.execute('SELECT price, percent FROM raw_chips WHERE ts_code=? AND trade_date=? ORDER BY price', (ts_code, trade_date)).fetchall()
+        con = _get_db()
+        rows = con.execute(
+            'SELECT price, percent FROM raw_chips WHERE ts_code=? AND trade_date=? ORDER BY price',
+            (ts_code, trade_date)).fetchall()
         if len(rows) > 0:
-            db.close()
             import pandas as pd
-            return pd.DataFrame(rows, columns=['price','percent'])
-        db.close()
+            return pd.DataFrame(rows, columns=['price', 'percent'])
         df = self._pro.cyq_chips(ts_code=ts_code, trade_date=trade_date)
         if df is not None and len(df) > 0:
-            db2 = _get_db()
-            for _, r in df.iterrows():
-                db2.execute('INSERT OR IGNORE INTO raw_chips VALUES(?,?,?,?)', (ts_code, trade_date, float(r['price']), float(r['percent'])))
-            db2.commit(); db2.close()
+            with _db.transaction(con):
+                for _, r in df.iterrows():
+                    con.execute('INSERT OR IGNORE INTO raw_chips VALUES(?,?,?,?)',
+                                (ts_code, trade_date, float(r['price']), float(r['percent'])))
         return df
-    
+
+    # ── 筹码绩效 ────────────────────────────────────────────
     def cyq_perf(self, ts_code=None, start_date=None, end_date=None):
-        db = _get_db()
-        rows = db.execute('SELECT ts_code, trade_date, weight_avg, winner_rate FROM raw_perf WHERE ts_code=? AND trade_date BETWEEN ? AND ?', (ts_code, start_date, end_date)).fetchall()
-        cached_end = rows[-1][1] if rows else None
-        if len(rows) >= 3 and cached_end and str(cached_end) >= str(end_date):
-            db.close()
+        con = _get_db()
+        rows = con.execute(
+            'SELECT ts_code, trade_date, weight_avg, winner_rate FROM raw_perf '
+            'WHERE ts_code=? AND trade_date BETWEEN ? AND ? ORDER BY trade_date',
+            (ts_code, start_date, end_date)).fetchall()
+        if len(rows) >= 3 and rows[-1][1] >= str(end_date):
+            if rows[0][1] > str(start_date):
+                _warn_short_cache('raw_perf', '%s %s~%s' % (ts_code, start_date, end_date),
+                                  rows[0][1], rows[-1][1], start_date, end_date)
             import pandas as pd
-            return pd.DataFrame(rows, columns=['ts_code','trade_date','weight_avg','winner_rate'])
-        db.close()
+            return pd.DataFrame(rows, columns=['ts_code', 'trade_date', 'weight_avg', 'winner_rate'])
         df = self._pro.cyq_perf(ts_code=ts_code, start_date=start_date, end_date=end_date)
         if df is not None and len(df) > 0:
-            db2 = _get_db()
-            for _, r in df.iterrows():
-                db2.execute('INSERT OR IGNORE INTO raw_perf VALUES(?,?,?,?)', (r['ts_code'], r['trade_date'], float(r['weight_avg']), float(r['winner_rate'])))
-            db2.commit(); db2.close()
+            with _db.transaction(con):
+                for _, r in df.iterrows():
+                    con.execute('INSERT OR IGNORE INTO raw_perf VALUES(?,?,?,?)',
+                                (r['ts_code'], r['trade_date'], float(r['weight_avg']),
+                                 float(r['winner_rate'])))
         return df
-    
+
+    # ── 批量下载 ────────────────────────────────────────────
     def download_pool(self, pool_codes, start_date, end_date):
-        print(f'Downloading {len(pool_codes)} stocks {start_date}~{end_date}...')
+        print('Downloading %d stocks %s~%s...' % (len(pool_codes), start_date, end_date))
         for i, code in enumerate(pool_codes):
             try:
                 self.daily(ts_code=code, start_date=start_date, end_date=end_date)
                 self.cyq_perf(ts_code=code, start_date=start_date, end_date=end_date)
-            except Exception: pass
-            if (i+1)%20==0: print(f'  daily+perf: {i+1}/{len(pool_codes)}')
+            except Exception as e:                      # noqa: BLE001 - 单标的失败不阻断整池
+                log.warning('daily/perf 下载失败 %s: %s', code, e)
+            if (i + 1) % 20 == 0:
+                print('  daily+perf: %d/%d' % (i + 1, len(pool_codes)))
             time.sleep(0.3)
+        # 日历只需取一次（原先在每只标的的循环里重复调用）
+        cal = self.trade_cal(start_date=start_date, end_date=end_date)
+        tdays = sorted(cal[cal['is_open'] == 1]['cal_date'].tolist())
         for i, code in enumerate(pool_codes):
-            cal = self.trade_cal(start_date=start_date, end_date=end_date)
-            tdays = sorted(cal[cal['is_open']==1]['cal_date'].tolist())
             for td in tdays:
                 try:
-                    db = _get_db()
-                    n = db.execute('SELECT 1 FROM raw_chips WHERE ts_code=? AND trade_date=?', (code,td)).fetchone()
-                    db.close()
-                    if not n: self.cyq_chips(ts_code=code, trade_date=td); time.sleep(0.5)
-                except Exception: pass
-            if (i+1)%10==0: print(f'  chips: {i+1}/{len(pool_codes)}')
+                    con = _get_db()
+                    n = con.execute('SELECT 1 FROM raw_chips WHERE ts_code=? AND trade_date=?',
+                                    (code, td)).fetchone()
+                    if not n:
+                        self.cyq_chips(ts_code=code, trade_date=td)
+                        time.sleep(0.5)
+                except Exception as e:                  # noqa: BLE001 - 单日失败不阻断整池
+                    log.warning('chips 下载失败 %s %s: %s', code, td, e)
+            if (i + 1) % 10 == 0:
+                print('  chips: %d/%d' % (i + 1, len(pool_codes)))

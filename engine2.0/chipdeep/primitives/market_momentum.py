@@ -1,7 +1,15 @@
 """Market momentum v1.0.0 — single-SQL local-only pool 5-day avg, zero API dependency"""
-import toml, os, time, datetime, sqlite3
+import datetime
+import logging
+import os
+import sqlite3
+import time
+import toml
 from collections import defaultdict
+
 from chipdeep.paths import CONFIG_TOML, DATA_DIR
+
+log = logging.getLogger(__name__)
 
 def _market_momentum(target_date=None, max_stocks=None):
     """Compute pool-level 5-day average return from local raw_data.db.
@@ -71,5 +79,9 @@ def _market_momentum(target_date=None, max_stocks=None):
             _market_momentum._cache_val = _res
         
         return _res
-    except Exception:
+    except Exception as exc:       # 保留"失败即 None"的既有契约，但**不再静默**
+        # 这是 P1-4 的入口：调用方 core.analyze 在 regime 缺失时会默认 0.0，
+        # 而 regime 是星级判定的第一输入 —— 数据故障会静默改变星级。
+        log.warning("regime 计算失败 target_date=%s: %s: %s",
+                    target_date, type(exc).__name__, exc)
         return None

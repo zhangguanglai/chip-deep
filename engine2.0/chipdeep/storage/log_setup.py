@@ -33,13 +33,22 @@ _ROOT_NAME = "chipdeep"
 
 _configured = False
 
-def _ensure_stdout_utf8():
-    """Windows 控制台默认 GBK；中文日志会抛 UnicodeEncodeError。"""
+def ensure_stdout_utf8():
+    """Windows 控制台默认 GBK；中文日志会抛 UnicodeEncodeError。
+
+    这是**唯一**的 stdout 编码修复方式。禁止再用
+    `sys.stdout = io.TextIOWrapper(sys.stdout.buffer, ...)`（见 P0-4：
+    第二次包装会在前一个 wrapper 被 GC 时抛 "I/O operation on closed file"）。
+    """
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:          # noqa: BLE001 - 某些环境（如重定向）不支持 reconfigure
             pass
+
+
+# 私有别名（向后兼容旧引用）
+_ensure_stdout_utf8 = ensure_stdout_utf8
 
 def setup(level=None, logfile=None):
     """幂等地初始化 chipdeep 根 logger（可重复调用）。"""

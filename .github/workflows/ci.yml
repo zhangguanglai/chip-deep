@@ -1,0 +1,57 @@
+name: CI
+
+# chip-deep engine2.0 持续集成
+#
+# v3.0 变更（方案 A · 步0）：
+#   1. **跑全部测试文件**（原只跑 test_static.py → 40 项里 26 项永不执行）；
+#   2. 不再需要真实凭据：测试已改为"无 TUSHARE_TOKEN 也可运行"
+#      （`chipdeep/__init__.py` 惰性门面 + provider 惰性构造），
+#      需要行情的 3 条运行时用例会在无 token 时**跳过**而不是报错；
+#   3. **不安装第三方依赖**：pandas/numpy/tushare 缺失时，
+#      相关测试自行 skip，静态与数据安全测试仍全跑。
+#
+# 本地等价命令：
+#   python tests/test_guards.py && python tests/test_data_safety.py \
+#     && python tests/test_static.py && python tests/test_star_rules.py \
+#     && python tests/test_contract.py && python tests/test_golden.py
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    name: 语法编译 + 全部测试
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine2.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 全量语法编译
+        run: python -m compileall -q chipdeep
+
+      - name: 语义守卫（静默异常 / 路径权威 / 重复键 / 惰性门面 + mutation 自检）
+        run: python tests/test_guards.py -v
+
+      - name: 数据安全回归（upsert 不丢标签 / 单事务写入 / 建库可复现 / 标签语义）
+        run: python tests/test_data_safety.py -v
+
+      - name: 静态回归（符号 / 裸 except / 单一配置来源 / schema）
+        run: python tests/test_static.py -v
+
+      - name: 星级规则矩阵
+        run: python tests/test_star_rules.py -v
+
+      - name: 返回值契约（键 + 类型 + schema 契约）
+        run: python tests/test_contract.py -v
+
+      - name: 黄金基线覆盖断言 + 端到端回归
+        run: python tests/test_golden.py -v

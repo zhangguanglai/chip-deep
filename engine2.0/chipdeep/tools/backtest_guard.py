@@ -238,10 +238,8 @@ def main():
                     help='关闭分段，退化为单段（全样本）模式')
     ap.add_argument('--json', default=None, help='结果另存为 json')
     args = ap.parse_args()
-    try:
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
+    from chipdeep.storage.log_setup import ensure_stdout_utf8
+    ensure_stdout_utf8()          # 统一入口（原为本地 reconfigure + except pass）
 
     print('=== chip-deep 回测防伪门禁 v1.3 ===')
     print('池=%s | 开工日=%d | 随机对照=%d次 | 持有=%d日 | %s' % (

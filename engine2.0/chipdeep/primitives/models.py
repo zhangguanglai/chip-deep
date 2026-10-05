@@ -99,7 +99,7 @@ class SignalResult(TypedDict, total=False):
     BLR_5d: int
     blr: int
     blrc: float
-    blr_weak: str
+    blr_weak: bool
     struct: str
     struct_short: str
     struct_warning: str

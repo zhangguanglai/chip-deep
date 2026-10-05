@@ -1,29 +1,30 @@
-"""chip-deep batch report generator v2.7 — reads backtest from DB, includes warnings"""
-import sys, io, os, sqlite3
-from chipdeep.paths import DATA_DIR
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+"""chip-deep batch report generator v2.8 — reads backtest from DB, includes warnings"""
+import sqlite3
+import sys
+
+from chipdeep.paths import pool_db
+from chipdeep.storage import db as _db
+from chipdeep.storage.log_setup import ensure_stdout_utf8
+
+ensure_stdout_utf8()      # 替代原 `sys.stdout = io.TextIOWrapper(...)`（P0-4）
+
 
 def generate(target_date, pool="tech"):
-    if pool == 'tech':
-        db = sqlite3.connect(os.path.join(DATA_DIR, 'tech.db'))
-    else:
-        db = sqlite3.connect(os.path.join(DATA_DIR, 'medical.db'))
-    
-    raw = sqlite3.connect(os.path.join(DATA_DIR, 'raw_data.db'))
+    db = sqlite3.connect(pool_db(pool))          # 唯一路径权威（原为 DATA_DIR 拼接）
+    raw = _db.raw()
     names = {r[0]: r[1] for r in raw.execute('SELECT ts_code, name FROM raw_basic').fetchall()}
-    raw.close()
-    
+
     # Get results
     results = []
+    cols = [c[1] for c in db.execute('PRAGMA table_info(predictions)').fetchall()]  # 原在循环内重复查询
     for r in db.execute("SELECT * FROM predictions WHERE T_day=? AND stars>0 ORDER BY stars DESC, cgs DESC", (target_date,)).fetchall():
-        cols = [c[1] for c in db.execute('PRAGMA table_info(predictions)').fetchall()]
         d = dict(zip(cols, r))
         results.append(d)
     
     if not results:
         print(f"No signals for {target_date}")
         db.close()
-        return
+        return None
 
     # === P1 v2.8: signal density control ===
     raw_total = len(results)   # total before selection
@@ -54,16 +55,18 @@ def generate(target_date, pool="tech"):
                 kelly = round((r5[1]/100 - (1-r5[1]/100)/ratio) * 100, 1)
                 bt_rows[s] = {'n': r5[0], 'acc': r5[1], 'ev': r5[2], 'ratio': ratio, 'kelly': kelly}
 
-    regime_val = results[0].get('regime_5d', 0)
+    regime_val = results[0].get('regime_5d')
+    if regime_val is None:                    # 原实现对 NULL 无保护（P1-20）
+        regime_val = 0.0
     regime_str = "熊市" if regime_val < 0 else "牛市"
     
     # Header
     if pool == 'medical':
         from chipdeep.config.medical import CODES as _POOL_CODES
-        pool_label, pool_db = "医疗池", "medical.db"
+        pool_label, pool_db_name = "医疗池", "medical.db"
     else:
         from chipdeep.config.tech import CODES as _POOL_CODES
-        pool_label, pool_db = "科技池", "tech.db"
+        pool_label, pool_db_name = "科技池", "tech.db"
     L = []
     L.append(f"# chip-deep {pool_label} 批量分析报告")
     L.append(f"")
@@ -137,13 +140,15 @@ def generate(target_date, pool="tech"):
         L.append(f"")
     
     L.append(f"---")
-    L.append(f"*EV/笔 = 平均收益率 | Kelly = 理论仓位 | 数据源: {pool_db} 实时查询*")
+    L.append(f"*EV/笔 = 平均收益率 | Kelly = 理论仓位 | 数据源: {pool_db_name} 实时查询*")
     
     # Write
     path = f"batch_report_{target_date}.md"
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(L))
+    db.close()                                 # 成功路径原先不关闭（P1-20）
     print(f"Saved: {path} ({len(results)} stocks)")
+    return path
 
 if __name__ == '__main__':
     if len(sys.argv) > 1:
