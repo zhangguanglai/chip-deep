@@ -1,4 +1,5 @@
 """chip-deep batch report generator v2.8 — reads backtest from DB, includes warnings"""
+import logging
 import sqlite3
 import sys
 
@@ -6,7 +7,25 @@ from chipdeep.paths import pool_db
 from chipdeep.storage import db as _db
 from chipdeep.storage.log_setup import ensure_stdout_utf8
 
+log = logging.getLogger(__name__)
+
 ensure_stdout_utf8()      # 替代原 `sys.stdout = io.TextIOWrapper(...)`（P0-4）
+
+
+def _star5_acc(db, crash, min_n=30):
+    """5★ 在熔断日 / 平日 的 T+10 准确率（**实时读库**）。返回 (acc, n) 或 (None, n)。"""
+    cond = "regime_5d < -2.0" if crash else "(regime_5d IS NULL OR regime_5d >= -2.0)"
+    try:
+        r = db.execute(
+            "SELECT COUNT(*), ROUND(AVG(CASE WHEN correct10=1 THEN 1.0 ELSE 0 END)*100,1) "
+            "FROM predictions WHERE stars=5 AND correct10 IS NOT NULL AND " + cond).fetchone()
+    except Exception as exc:      # noqa: BLE001 - 报告为只读展示，缺列/缺数据时降级
+        log.warning("熔断日统计读取失败: %s: %s", type(exc).__name__, exc)
+        return None, 0
+    if not r:
+        return None, 0
+    n, acc = r[0], r[1]
+    return (acc, n) if n >= min_n and acc is not None else (None, n)
 
 
 def generate(target_date, pool="tech"):
@@ -79,8 +98,17 @@ def generate(target_date, pool="tech"):
         L.append(f"> 🛑 **高密度日**: {top_star}★信号达{n_top}只(≥{CROWD_N})，全池同涨信号泛滥。已精选**top-{TOP_N}**只按cgs_short排序，其余信号降噪隐藏。")
     _crash = results[0].get('regime_5d', 0) is not None and results[0].get('regime_5d', 0) < -2.0
     if _crash:
+        # v3.0.0：原先硬编码 "(acc 55.8% vs 61.6%)" —— 改为实时读库；
+        # 熔断日样本不足时只作定性说明，不编造数字（P1-17 同类问题）
+        ca, cn = _star5_acc(db, crash=True)
+        na, nn = _star5_acc(db, crash=False)
         L.append(f"")
-        L.append(f"> 🛑 **系统风险日**: 池均跌幅<−2%，5★信号不可靠(acc 55.8% vs 61.6%)，今日不产生5★，全部信号降级处理。")
+        if ca is not None:
+            L.append(f"> 🛑 **系统风险日**: 池均跌幅<−2%。5★ 在熔断日 acc {ca}%（n={cn}）"
+                     f" vs 平日 {na}%（n={nn}），今日不产生5★，全部信号降级处理。")
+        else:
+            L.append(f"> 🛑 **系统风险日**: 池均跌幅<−2%，今日不产生5★，全部信号降级处理"
+                     f"（熔断日 5★ 仅 {cn} 个样本，不足以给出准确率对比）。")
     L.append(f"")
     L.append(f"> EV/笔=平均收益率 | Kelly=理论仓位 | 🚩裂→减仓 💀偏→勿追 🔄急升→观察 ⚠️见顶→紧止损")
     L.append(f"")
@@ -97,6 +125,25 @@ def generate(target_date, pool="tech"):
         if b:
             L.append(f"| {s}★ | {b['n']} | {b['acc']}% | {b['ev']:+.2f}% | {b['ratio']} | {round(b['kelly']) or 0:+d}% | {ops[s]} |")
     L.append(f"")
+
+    # ── 护栏（v3.0.0）：这张表到底支不支持"按星级排序"？ ──────────────
+    # 背景：标签样本恢复后实测 acc 曲线近乎平坦（tech 1★ 51.5% ↔ 5★ 52.9%）。
+    # "操作"列是按星级的**固定约定**，并非由本表数字导出；若不提示，
+    # 读者会误以为星级排序受到数据支持（这正是本项目反复踩的"自欺"）。
+    _accs = [(s, bt_rows[s]['acc']) for s in [5, 4, 3, 2, 1]
+             if s in bt_rows and bt_rows[s].get('acc') is not None]
+    if len(_accs) >= 3:
+        _spread = _accs[0][1] - _accs[-1][1]
+        _mono = all(_accs[i][1] >= _accs[i + 1][1] for i in range(len(_accs) - 1))
+        if not _mono:
+            L.append(f"> ⚠️ **本表不支持星级排序**：acc 在 1–5★ 间非单调"
+                     f"（5★ {_accs[0][1]}% vs 1★ {_accs[-1][1]}%，极差 {_spread:+.1f}pp）。"
+                     f"'操作'列是按星级的固定约定，**不是**由本表数字导出。")
+            L.append(f"")
+        elif _spread < 5:
+            L.append(f"> ⚠️ **星级区分度很弱**：acc 极差仅 {_spread:+.1f}pp"
+                     f"（5★ {_accs[0][1]}% ↔ 1★ {_accs[-1][1]}%），样本内不足以支持按星级排序择股。")
+            L.append(f"")
     L.append(f"---")
     
     # By star

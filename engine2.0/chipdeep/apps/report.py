@@ -11,32 +11,70 @@ from chipdeep.paths import pool_db
 
 log = logging.getLogger(__name__)
 
-def _get_bt(pool_id, stars_int, horizon=5):
-    """Read backtest stats from predictions table (T+5 or T+10 window).
-    Returns {n, acc, avg, ok, bad} for the given star level."""
-    import sqlite3
+# boost_tag 显示标签；括号里的准确率**一律从库中读**，不再硬编码
+_BOOST_LABEL = {"STRONG": "🔥强确认", "SHUNSHI": "📈顺势",
+                "SUOCANG": "🔒锁仓", "ZHULI": "🏛主力"}
+# 展示统计所需的最小样本（低于此值只显示标签，不显示数字，更不编造）
+_MIN_TAG_N = 30
+
+
+def _get_stats(pool_id, where, params=(), horizon=10, min_n=5):
+    """从 predictions 读回测统计 —— **唯一真相源**。
+
+    v3.0.0 起：报告里不再有任何硬编码准确率。修复前 `format_full_report` 把
+    STRONG 写成 "73%acc"、fresh_5 写成 n=106/acc=70.8（T+5 均收益 9.33%），
+    而库中真实值是 STRONG tech 53.9%（医疗仅 **35.8%**，且 EV 为负）、
+    fresh_5 tech 61.9%（n=194）。报告因此长期**高估**自己的信号（P1-17）。
+
+    Returns {'n','acc','avg','ok','bad'}；样本数 < min_n 时返回全 0（视为无数据）。
+    """
+    corr, chg = ('correct10', 'chg10') if horizon > 5 else ('correct5', 'chg5')
     try:
-        # 唯一路径权威；原为 dirname(__file__)/data，包化后指向不存在目录并被吞掉（P0-2）
-        db_path = pool_db(pool_id)
-        fly = sqlite3.connect(db_path)
-        if horizon > 5:
-            corr, chg = 'correct10', 'chg10'
-        else:
-            corr, chg = 'correct5', 'chg5'
-        r = fly.execute(
-            f'SELECT COUNT(*), ROUND(AVG(CASE WHEN {corr}=1 THEN 1.0 ELSE 0 END)*100,1), '
-            f'ROUND(AVG({chg}),2), ROUND(AVG(CASE WHEN {corr}=1 THEN {chg} END),2), '
-            f'ROUND(AVG(CASE WHEN {corr}=0 THEN {chg} END),2) '
-            f'FROM predictions WHERE stars={stars_int} AND {corr} IS NOT NULL'
-        ).fetchone()
-        fly.close()
-        if r and r[0] >= 5:
-            return {'n': r[0], 'acc': r[1], 'avg': r[2], 'ok': r[3], 'bad': r[4]}
+        con = sqlite3.connect(pool_db(pool_id))
+        row = con.execute(
+            "SELECT COUNT(*), ROUND(AVG(CASE WHEN {c}=1 THEN 1.0 ELSE 0 END)*100,1), "
+            "ROUND(AVG({g}),2), ROUND(AVG(CASE WHEN {c}=1 THEN {g} END),2), "
+            "ROUND(AVG(CASE WHEN {c}=0 THEN {g} END),2) "
+            "FROM predictions WHERE {c} IS NOT NULL AND ({w})".format(c=corr, g=chg, w=where),
+            params).fetchone()
+        con.close()
+        if row and row[0] >= min_n:
+            return {'n': row[0], 'acc': row[1], 'avg': row[2], 'ok': row[3], 'bad': row[4]}
     except Exception as exc:      # noqa: BLE001 - 报告为只读展示，回测数据缺失时降级
         # 原为静默 pass：包化后该查询**永久失败**却无人发现（P0-2），故必须留痕
-        log.warning("回测统计读取失败 pool=%s stars=%s: %s: %s",
-                    pool_id, stars_int, type(exc).__name__, exc)
-    return {'n':0,'acc':0,'avg':0,'ok':0,'bad':0}
+        log.warning("回测统计读取失败 pool=%s where=%s: %s: %s",
+                    pool_id, where, type(exc).__name__, exc)
+    return {'n': 0, 'acc': 0, 'avg': 0, 'ok': 0, 'bad': 0}
+
+
+def _get_bt(pool_id, stars_int, horizon=5):
+    """按星级取统计（保留旧签名）。"""
+    return _get_stats(pool_id, "stars=?", (stars_int,), horizon=horizon)
+
+
+def _merge_horizons(pool_id, where, params=(), min_n=5):
+    """T+5 与 T+10 合并为报告卡片所需的 dict；两个口径都无样本时返回 None。"""
+    b5 = _get_stats(pool_id, where, params, horizon=5, min_n=min_n)
+    b10 = _get_stats(pool_id, where, params, horizon=10, min_n=min_n)
+    if b5['n'] == 0 and b10['n'] == 0:
+        return None
+    ratio = lambda ok, bad: round(ok / abs(bad), 2) if bad else 0      # noqa: E731
+    return {'n': b5['n'], 'acc': b5['acc'], 'avg': b5['avg'], 'ok': b5['ok'], 'bad': b5['bad'],
+            'ratio': ratio(b5['ok'], b5['bad']),
+            'n10': b10['n'], 'acc10': b10['acc'], 'avg10': b10['avg'],
+            'ok10': b10['ok'], 'bad10': b10['bad'], 'ratio10': ratio(b10['ok'], b10['bad'])}
+
+
+def _tag_display(pool_id, tag):
+    """boost_tag 的显示串：数字来自库，样本不足则只显示标签（不编造）。"""
+    if not tag:
+        return ""
+    label = _BOOST_LABEL.get(tag, tag)
+    st = _get_stats(pool_id, "boost_tag=?", (tag,), horizon=10, min_n=1)
+    if st['n'] >= _MIN_TAG_N:
+        return " [%s %s%%acc n=%d]" % (label, st['acc'], st['n'])
+    return " [%s 样本不足 n=%d]" % (label, st['n'])
+
 
 def format_full_report(r):
     """v2.0.0: 4-card individual stock report.
@@ -68,10 +106,8 @@ def format_full_report(r):
     VERSION = r.get("engine_version", "?")
     _src = r.get('_pool_id', 'tech') + '.db'
     _bt = r.get("boost_tag")
-    _bt_disp = ""
-    if _bt == "STRONG": _bt_disp = " [🔥强确认 73%acc]"
-    elif _bt == "SHUNSHI": _bt_disp = " [📈顺势 71%acc]"
-    elif _bt == "SUOCANG": _bt_disp = " [🔒锁仓 82%acc]"
+    # 数字一律读库（原先硬编码 73%/71%/82%，与库中真实值差距很大）
+    _bt_disp = _tag_display(r.get('_pool_id', 'tech'), _bt)
 
     # Chinese labels
     pat_cn = {"accumulate": "主力建仓", "drive_up": "强势拉升", "distribute": "高位派发",
@@ -82,27 +118,22 @@ def format_full_report(r):
     regime_cn = "牛市" if regime > 0 else ("熊市" if regime < 0 else "中性")
     regime_str = f"{regime_cn} {regime:+.2f}%"
 
-    # Backtest data (dynamically read from verification_history per pool)
+    # Backtest data：全部实时读库（唯一真相源）
     _pool_id = r.get('_pool_id', 'tech')
     bt = {}
-    for s in [5,4,3,2,1,0]:
-        b5 = _get_bt(_pool_id, s, horizon=5)
-        b10 = _get_bt(_pool_id, s, horizon=10)
-        if b5['n'] > 0 or b10['n'] > 0:
-            bt[s] = {
-                'n': b5['n'], 'acc': b5['acc'], 'avg': b5['avg'],
-                'ok': b5['ok'], 'bad': b5['bad'], 'ratio': round(b5['ok']/max(abs(b5['bad']),0.01), 2) if b5['bad'] != 0 else 0,
-                'n10': b10['n'], 'acc10': b10['acc'], 'avg10': b10['avg'],
-                'ok10': b10['ok'], 'bad10': b10['bad'],
-                'ratio10': round(b10['ok']/max(abs(b10['bad']),0.01), 2) if b10['bad'] != 0 else 0
-            }
+    for s in [5, 4, 3, 2, 1, 0]:
+        _m = _merge_horizons(_pool_id, "stars=?", (s,))
+        if _m:
+            bt[s] = _m
 
-    b = bt.get(stars_int, {"n":0,"acc":0,"avg":0,"ok":0,"bad":0,"ratio":0})
-    # Override with fresh_5 specific stats if applicable
+    b = bt.get(stars_int, {"n": 0, "acc": 0, "avg": 0, "ok": 0, "bad": 0, "ratio": 0})
+    # fresh_5 用真实子样本统计覆盖（原先硬编码 n=106 / acc=70.8 / avg=9.33）；
+    # 样本不足则**保留池级星级统计**，而不是塞一个编造的数字。
     _fresh = r.get('fresh_5', False)
     if _fresh:
-        b = {"n":106,"n10":102,"acc":70.8,"avg":9.33,"ok":16.17,"bad":-7.23,"ratio":2.24,
-             "acc10":72.5,"avg10":13.12,"ok10":20.88,"bad10":-7.32,"ratio10":2.85}
+        _m = _merge_horizons(_pool_id, "fresh_5=1", min_n=_MIN_TAG_N)
+        if _m:
+            b = _m
 
     L = []
     L.append(f"【{name} {ts_code} 筹码动能报告】  {date} | 市场:{regime_str}")
