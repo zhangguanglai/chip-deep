@@ -1,6 +1,9 @@
 # 测试报告
 
 **版本**：v2.9.2 ｜ **日期**：2026-10-04 ｜ **执行环境**：Windows / Python 3.12.1
+> **v3.0.0 更新（2026-10-05）**：测试由 40 项增至 **77 项**（新增语义守卫 21 / 数据安全 12；
+> 契约 5→8、golden 1→3 且字段覆盖 18→89）。本目录各报告数字若与此冲突，**以 v3.0.0 为准**；
+> 回测验证报告的结论已按标签恢复（43.7% → 97.2%）后的结果更新。
 
 ---
 
@@ -8,8 +11,8 @@
 
 | # | 报告 | 范围 | 结果 |
 |:--|:--|:--|:--:|
-| 01 | [单元测试报告](01-单元测试报告.md) | 静态 / 星级规则 / 契约 / golden | ✅ **40/40 通过** |
-| 02 | [数据质量报告](02-数据质量报告.md) | 覆盖度 / NULL / 一致性 / 越界 / 血缘 / schema / 时效 | ✅ **PASS=17 WARN=7 FAIL=0** |
+| 01 | [单元测试报告](01-单元测试报告.md) | 语义守卫 / 数据安全 / 静态 / 星级规则 / 契约 / golden | ✅ **77/77 通过**（v3.0.0；原 40/40） |
+| 02 | [数据质量报告](02-数据质量报告.md) | 覆盖度 / NULL / 一致性 / 越界 / 血缘 / schema / **标签覆盖** / 时效 | ✅ **PASS=18 WARN=8 FAIL=0**（v3.0.0） |
 | 03 | [回测验证报告](03-回测验证报告.md) | 多开工日 + 随机对照 + 多切分点 | ❌ **无一策略全切分点稳健** |
 | 04 | [容量检查报告](04-容量检查报告.md) | 每日标的数分布 + 可执行性 | ❌ **结构性死结** |
 
@@ -32,8 +35,9 @@
 ```bash
 cd engine2.0
 
-python -m unittest discover -s tests -q                               # 01
-python verify_data_quality.py                                         # 02
-python backtest_guard.py --pool tech --splits "20260101,25%,50%,75%"   # 03
-python capacity_check.py --pool all --max-positions 10                 # 04
+python -m unittest discover -s tests -q            # 01  实测 77/77 OK (skipped=4)
+python verify_data_quality.py                      # 02  实测 PASS=18 WARN=8 FAIL=0
+python backtest_guard.py --pool tech --splits auto # 03  实测 15 策略 × 3 切分点 = 0/3
+python capacity_check.py --pool all --max-positions 10   # 04  暴露容量死结
+python docs/analysis/scripts/star_signal_audit.py  # 星级信号体检（per-star / 超额 / 去极值）
 ```

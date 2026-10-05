@@ -1,5 +1,10 @@
 # chip-deep — 产品需求文档（PRD）v2.9.2
 
+> **v3.0.0 更新（2026-10-05）**：项目已**冻结为观察工具**。本文的验收标准与现状表已按 v3.0.0
+> 更新（测试 **77 项**、负结论 **11 条**、CI 已启用、**token 无需轮换**）。
+> 结论侧的完整依据见 [`../04-项目结案报告.md`](../04-项目结案报告.md) 与
+> [`../../docs/analysis/retrospective_20261005.md`](../../docs/analysis/retrospective_20261005.md)。
+
 **文档版本**：v2.9.2 ｜ **日期**：2026-10-03 ｜ **上一版**：`../../archive/v2.7/chip-deep_PRD_v2.7.md`
 
 ---
@@ -105,7 +110,7 @@ Tushare 提供筹码分布数据（`cyq_chips` / `cyq_perf`），本项目据此
 |:--|:--|
 | `backtest_guard.py` | 多开工日 + 随机对照 + 跨周期两段 + **多切分点稳健性矩阵** |
 | `capacity_check.py` | 每日标的数分布 + 可执行性评级（**跑回测前先跑**） |
-| `tests/`（40 项） | 静态 / 星级规则 / 契约 / golden 基线 |
+| `tests/`（**77 项**） | 语义守卫 + 数据安全 + 静态 / 星级规则 / 契约 / golden 基线 |
 
 ---
 
@@ -139,11 +144,11 @@ Tushare 提供筹码分布数据（`cyq_chips` / `cyq_perf`），本项目据此
 
 | 项 | 要求 | 现状 |
 |:--|:--|:--|
-| 可回归性 | 关键路径有测试 | ✅ 40 项 |
+| 可回归性 | 关键路径有测试 | ✅ **77 项**（v3.0.0；此前 40 项） |
 | 无循环依赖 | 分层严格 | ✅ |
-| 密钥安全 | 只走环境变量 | ✅（历史 token 需轮换） |
+| 密钥安全 | 只走环境变量 | ✅ **更正（v3.0.0）**：经遍历全部提交核实，明文 token **从未进入 git 历史**，**无需轮换** |
 | 日志 | 统一 logger，替代 print | ⚠️ 仅 `run_daily` 使用 |
-| CI | 自动跑测试 | ⚠️ 未启用（token scope） |
+| CI | 自动跑测试 | ✅ **v3.0.0 已启用并入库**（`.github/workflows/ci.yml` 跑全部 6 个测试文件） |
 | 数据可移植 | — | ⚠️ 绑死本地 SQLite |
 
 ---
@@ -152,13 +157,13 @@ Tushare 提供筹码分布数据（`cyq_chips` / `cyq_perf`），本项目据此
 
 | # | 标准 | 验证方式 | 结果 |
 |:--|:--|:--|:--:|
-| 1 | 40 项测试全过 | `python -m unittest discover -s tests -q` | ✅ |
-| 2 | 数据质量 FAIL=0 | `python verify_data_quality.py` | ✅ PASS=17 WARN=7 FAIL=0 |
+| 1 | **77 项**测试全过 | `python -m unittest discover -s tests -q` | ✅ OK (skipped=4) |
+| 2 | 数据质量 FAIL=0 | `python verify_data_quality.py` | ✅ **PASS=18 WARN=8 FAIL=0**（v3.0.0） |
 | 3 | 两池无数据缺口 | 同上（覆盖 381/381） | ✅ |
 | 4 | 每日信号稳定产出 | `run_daily.py` | ✅ |
 | 5 | **信号有效（有 alpha）** | `backtest_guard.py --splits` | ❌ **无一策略全通过** |
 | 6 | **策略可执行** | `capacity_check.py` | ❌ **优势桶 76 只/天不可执行** |
-| 7 | 负结论已登记 | `docs/methodology/negative_results.md` | ✅ 8 条 |
+| 7 | 负结论已登记 | `docs/methodology/negative_results.md` | ✅ **11 条**（v3.0.0 新增 NR-009/010/011） |
 
 **验收判定**：**工程验收通过；产品验收未通过。**
 
@@ -170,7 +175,7 @@ Tushare 提供筹码分布数据（`cyq_chips` / `cyq_perf`），本项目据此
 |:--|:--|:--|
 | **A. 换数据源找 alpha** | 量价结构 / 资金流 / 情绪，而非公开筹码数据的变换 | ⭐ **唯一有意义的起点** |
 | B. 泛化改造 | 让框架真正"改一行接新因子"（约 3~5 小时） | 若选 A，则先做这个 |
-| C. 启用 CI | 40 项测试自动跑 | 前置：轮换 token 到带 `workflow` scope |
+| ~~C. 启用 CI~~ | ✅ **v3.0.0 已完成**：`ci.yml` 已入库，跑全部 6 个测试文件（77 项） | 无需 token scope |
 | D. 继续在筹码数据上找 | 加策略 / 调参数 | ❌ **不建议**（负结论已足够确定） |
 
 ---

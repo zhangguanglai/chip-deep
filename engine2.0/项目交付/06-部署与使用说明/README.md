@@ -1,6 +1,9 @@
 # 部署与使用说明
 
 **版本**：v2.9.2 ｜ **日期**：2026-10-04
+> **v3.0.0 更新（2026-10-05）**：测试 **77 项**（无凭据/无依赖也能全过）；CI 已入库；
+> 新增建库入口 `python -m chipdeep.tools.init_db` 与标签重建
+> `python -m chipdeep.tools.rebuild_labels`。**更正**：无需轮换 token（见下）。
 **完整使用说明**：`../../README.md` ｜ **运维手册**：`../../chip_deep_ops_manual.md`
 
 ---
@@ -32,8 +35,11 @@ export TUSHARE_TOKEN=xxxxxxxx          # Linux/macOS
 $env:TUSHARE_TOKEN="xxxxxxxx"          # PowerShell
 ```
 
-> ⚠️ **切勿把 token 写进 `config.toml`**。项目有静态测试防线（`test_static.py::TestNoSecretsInConfig`）。
-> 历史提交中曾含明文 token —— **若沿用旧仓库，请先轮换 token**。
+> ⚠️ **切勿把 token 写进 `config.toml`**。项目有静态防线（`tests/test_guards.py` 的配置密钥扫描 +
+> `test_static.py::TestNoSecretsInConfig`）。
+> **v3.0.0 更正**：此前称"历史提交中曾含明文 token，请先轮换" —— **经核实为错误**。
+> 遍历全部提交后确认：`config.toml` 历史中只出现过 `token = "${TUSHARE_TOKEN}"`（占位符）与 `token = ""`，
+> **不存在明文 token 或 32+ 位密钥字面量**。**无需轮换**。
 
 ---
 
@@ -49,7 +55,7 @@ python run_daily.py --pool all
 
 # ③ 验证
 python verify_data_quality.py             # 期望 FAIL=0
-python -m unittest discover -s tests -q   # 期望 40/40 OK
+python -m unittest discover -s tests -q   # 期望 77/77 OK (skipped=4)
 ```
 
 ---
@@ -122,8 +128,8 @@ python backtest_guard.py --pool tech --splits auto        # 多切分点矩阵
 
 | 优先级 | 事项 |
 |:--:|:--|
-| **P0** | **轮换 Tushare token**（历史提交含明文） |
-| P1 | 启用 CI（新 token 带 `workflow` scope 后可提交 `.github/workflows/ci.yml`） |
+| ~~**P0**~~ | ~~轮换 Tushare token（历史提交含明文）~~ → **v3.0.0 已核实：无需轮换**（历史中无明文 token） |
+| ~~P1~~ | ~~启用 CI~~ → ✅ **v3.0.0 已完成**（`ci.yml` 已入库，跑全部 6 个测试文件） |
 | P2 | `raw_data.db` 归档（1.6 GB 单文件） |
 | P2 | 每周跑一次 `verify_data_quality.py` + `tests` |
 

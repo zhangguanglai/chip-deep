@@ -9,7 +9,7 @@
 
 ## 一、代码规模
 
-**22 个模块 / 约 3,900 行 Python** + schema DDL + 测试 + 文档（v2.9.2 起收纳于 `chipdeep/` 包）。
+**25 个模块 / 4,365 行 Python** + schema DDL + **77 项测试** + 文档（v3.0.0 用 `ast` 实测；此前"22 模块 / 约 3,900 行"为估数）。
 
 ## 二、目录结构（v2.9.2 包化后）
 
@@ -54,11 +54,14 @@ engine2.0/
 ├── capacity_check.py          │ 保持 `python xxx.py` 调用方式不变
 ├── verify_data_quality.py     ┘
 │
-├── tests/                     ★ 40 项测试
-│   ├── test_static.py             14 项（静态 / 规范）
+├── tests/                     ★ 77 项测试（v3.0.0）
+│   ├── test_guards.py             21 项（语义守卫 + mutation 自检）
+│   ├── test_data_safety.py        12 项（upsert 保标签 / 单事务 / 建库 / 标签语义）
+│   ├── test_static.py             13 项（静态 / 规范）
 │   ├── test_star_rules.py         20 项（星级规则）
-│   ├── test_contract.py           5 项（契约）
-│   ├── test_golden.py             1 项（逐字段基线）
+│   ├── test_contract.py           8 项（契约：键 + 类型 + schema）
+│   ├── test_golden.py             3 项（89 字段基线 + 覆盖率断言）
+│   ├── _ast_utils.py · regen_golden.py
 │   └── golden_baseline.json
 ├── schema/                    DDL 落盘（predictions 52 列 / raw_data 6 表）
 ├── docs/
@@ -77,6 +80,11 @@ engine2.0/
 ```bash
 python run_daily.py --pool tech                  # 兼容入口（推荐）
 python -m chipdeep.apps.run_daily --pool tech    # 包内直接调用
+```
+
+**附：v2.9.2 之前的扁平布局（仅作历史对照，**其中的行数/测试数量都是 v2.9.1 时点的旧值**；
+当前结构以第一节为准）**
+
 ```
 ├── intraday.py              盘中提示
 ├── price_trend_chart.py     价格 + cgs 图
@@ -131,5 +139,6 @@ python -m chipdeep.apps.run_daily --pool tech    # 包内直接调用
 ## 五、版本控制约定
 
 - `data/*.db`（1.6 GB + 两池）**不入库**（`.gitignore`）
-- 密钥**只走环境变量**（`test_static.py` 有禁令防线）
-- 提交前跑 `python -m unittest discover -s tests -q`（40 项应全过）
+- 密钥**只走环境变量**（`tests/test_guards.py` 的配置密钥扫描 + `test_static.py::TestNoSecretsInConfig`）。
+  注：曾误传"历史提交含明文 token"，**v3.0.0 已核实为否**（历史中只有 `${TUSHARE_TOKEN}` 占位符）
+- 提交前跑 `python -m unittest discover -s tests -q`（**77 项**应全过；实测 `OK (skipped=4)`）
