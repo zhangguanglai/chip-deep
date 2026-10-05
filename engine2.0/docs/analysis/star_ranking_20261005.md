@@ -151,11 +151,13 @@ python backtest_guard.py --pool tech --splits auto     # 25% / 50% / 75%，耗�
 ## 七、复现
 
 ```bash
-# A. per-star 表（新/旧样本对照 + 日级）
-python - <<'PY'   # 见 %TEMP%\acc_move.py；核心 SQL 为按 stars 分组统计 correct10/chg10
-PY
+# A. per-star 表（新样本；含日级）+ alpha/beta 与去极值检验 —— 仓库内已固化
+python docs/analysis/scripts/star_signal_audit.py --pool tech
 # B. 多切分点稳健性（127 秒）
 python backtest_guard.py --pool tech --splits auto
-# C. 硬编码残留检查
-grep -n "73%\|70\.8\|55\.8" chipdeep/apps/report.py chipdeep/apps/gen_batch_report.py   # 应只命中注释
+# C. 硬编码残留检查（应只命中注释）
+grep -n "73%\|70\.8\|55\.8" chipdeep/apps/report.py chipdeep/apps/gen_batch_report.py
 ```
+
+> 本文的"恢复前 vs 恢复后"对照需要**重建前的库备份**（`%TEMP%\*.db.bak-20261005`，不随仓库保留）。
+> 恢复动作本身可用 `python -m chipdeep.tools.rebuild_labels --dry-run` 复算"本来能补多少"。

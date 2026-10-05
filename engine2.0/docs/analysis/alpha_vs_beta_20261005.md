@@ -153,9 +153,14 @@
 ## 九、复现
 
 ```bash
-# 一次性输出全部表格（约 40 秒；只读，不写库）
-python alpha_beta.py        # 脚本见 %TEMP%\alpha_beta.py（设计见本文 §一）
+# 仓库内已固化；约 40 秒；只读，不写库，不需要 TUSHARE_TOKEN
+python docs/analysis/scripts/star_signal_audit.py              # 两池
+python docs/analysis/scripts/star_signal_audit.py --pool tech --json audit.json
 ```
 
+该脚本一次输出本文全部内容：per-star 表（acc/EV/池超额/中位/beta/β调整α/行业中性）、
+日级配对与 block bootstrap CI、稳健性矩阵（块长 × 种子）、以及**去极值检验**。
+
 关键口径：`beta` 用 **T 前一日**为止的 60 日窗口（无前视）；显著性是日级 **move-block bootstrap**
-（块长 10）；"高-低"为同日 **≥4★ − ≤3★** 配对；去极值检验见 §五。
+（块长 10 ≈ 一个持有期，2000 次重采样）；"高-低"为同日 **≥4★ − ≤3★** 配对；
+去极值检验见 §五。（注：脚本用固定种子 1/2/3，故 CI 与正文数字可能有 ±0.15pp 的抽样差异。）
