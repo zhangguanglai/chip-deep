@@ -28,6 +28,21 @@ log = logging.getLogger(__name__)
 
 DB_PATH = RAW_DB
 
+# ── Tushare 频率限制保护 ───────────────────────────────────
+# cyq_chips 等接口约 200次/分钟。冷缓存扫描时 analyze_one 会密集调用，
+# 若无节流会瞬间超限 → 整批标的分析失败（predictions 远低于下限、健康检查红）。
+# 仅在**真实 API 调用**（缓存未命中）后节流；缓存命中不走这里，故热扫描仍快。
+_PRO_THROTTLE = 0.30          # 每次成功 API 调用后间隔（秒）→ 实测约 120-150 次/分
+_RATE_LIMIT_WAIT = 65         # 命中限流后退避秒数（>60s 跨过 1 分钟窗口）
+_RATE_LIMIT_RETRY = 2         # 退避重试次数
+
+
+def _is_rate_limit(exc):
+    """识别 tushare 的限流报错（中英文混合：频率超限 / 每分钟 / Frequency / limit）。"""
+    msg = str(exc)
+    return ('频率超限' in msg or '频次' in msg or '每分钟' in msg
+            or '分钟' in msg or 'Frequency' in msg or 'limit' in msg.lower())
+
 
 def _get_db():
     """兼容别名 —— 返回共享的 raw_data.db 连接（**不要 close**）。"""
@@ -47,6 +62,22 @@ class TushareLocalProvider:
     def __init__(self, token=None):
         self._pro = ts.pro_api(token or os.environ.get('TUSHARE_TOKEN', ''), timeout=15)
 
+    def _pro_call(self, method, *args, **kwargs):
+        """带节流 + 限流退避的 tushare 调用。**仅用于真实 API 调用**（缓存命中不走这里）。"""
+        func = getattr(self._pro, method)
+        for attempt in range(1 + _RATE_LIMIT_RETRY):
+            try:
+                result = func(*args, **kwargs)
+                time.sleep(_PRO_THROTTLE)
+                return result
+            except Exception as exc:                # noqa: BLE001 - 仅对限流重试，其余透传
+                if attempt < _RATE_LIMIT_RETRY and _is_rate_limit(exc):
+                    log.warning('tushare %s 命中限流，%ds 后重试（%d/%d）: %s',
+                                method, _RATE_LIMIT_WAIT, attempt + 1, _RATE_LIMIT_RETRY, exc)
+                    time.sleep(_RATE_LIMIT_WAIT)
+                    continue
+                raise
+
     # ── 日历 ────────────────────────────────────────────────
     def trade_cal(self, exchange='SSE', start_date=None, end_date=None):
         con = _get_db()
@@ -59,7 +90,7 @@ class TushareLocalProvider:
         if rows and rows[0][0] <= str(start_date) and rows[-1][0] >= str(end_date):
             import pandas as pd
             return pd.DataFrame(rows, columns=['cal_date', 'is_open'])
-        df = self._pro.trade_cal(exchange=exchange, start_date=start_date, end_date=end_date)
+        df = self._pro_call('trade_cal', exchange=exchange, start_date=start_date, end_date=end_date)
         if df is not None and len(df) > 0:
             with _db.transaction(con):
                 for _, r in df.iterrows():
@@ -76,7 +107,7 @@ class TushareLocalProvider:
             if row:
                 import pandas as pd
                 return pd.DataFrame([row], columns=['ts_code', 'name', 'market', 'list_date', 'total_share'])
-        df = self._pro.stock_basic(ts_code=ts_code, fields='ts_code,name,market,list_date,total_share')
+        df = self._pro_call('stock_basic', ts_code=ts_code, fields='ts_code,name,market,list_date,total_share')
         if df is not None and len(df) > 0:
             with _db.transaction(con):
                 for _, r in df.iterrows():
@@ -100,7 +131,7 @@ class TushareLocalProvider:
             import pandas as pd
             return pd.DataFrame(rows, columns=['ts_code', 'trade_date', 'open', 'high', 'low',
                                                'close', 'vol', 'amount'])
-        df = self._pro.daily(ts_code=ts_code, start_date=start_date, end_date=end_date)
+        df = self._pro_call('daily', ts_code=ts_code, start_date=start_date, end_date=end_date)
         if df is not None and len(df) > 0:
             with _db.transaction(con):
                 for _, r in df.iterrows():
@@ -119,7 +150,7 @@ class TushareLocalProvider:
         if len(rows) > 0:
             import pandas as pd
             return pd.DataFrame(rows, columns=['price', 'percent'])
-        df = self._pro.cyq_chips(ts_code=ts_code, trade_date=trade_date)
+        df = self._pro_call('cyq_chips', ts_code=ts_code, trade_date=trade_date)
         if df is not None and len(df) > 0:
             with _db.transaction(con):
                 for _, r in df.iterrows():
@@ -140,7 +171,7 @@ class TushareLocalProvider:
                                   rows[0][1], rows[-1][1], start_date, end_date)
             import pandas as pd
             return pd.DataFrame(rows, columns=['ts_code', 'trade_date', 'weight_avg', 'winner_rate'])
-        df = self._pro.cyq_perf(ts_code=ts_code, start_date=start_date, end_date=end_date)
+        df = self._pro_call('cyq_perf', ts_code=ts_code, start_date=start_date, end_date=end_date)
         if df is not None and len(df) > 0:
             with _db.transaction(con):
                 for _, r in df.iterrows():
@@ -167,8 +198,8 @@ class TushareLocalProvider:
         if rows and rows[-1][1] >= str(end_date):
             import pandas as pd
             return pd.DataFrame(rows, columns=['ts_code', 'trade_date', 'turnover_rate'])
-        df = self._pro.daily_basic(ts_code=ts_code, start_date=start_date, end_date=end_date,
-                                  fields='ts_code,trade_date,turnover_rate')
+        df = self._pro_call('daily_basic', ts_code=ts_code, start_date=start_date, end_date=end_date,
+                            fields='ts_code,trade_date,turnover_rate')
         if df is not None and len(df) > 0:
             import pandas as pd
             with _db.transaction(con):
