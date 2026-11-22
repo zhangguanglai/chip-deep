@@ -88,6 +88,7 @@ chmod 0600 "$ENG/.env"
 cd "$ENG"
 # 国内 VM 构建：pip 走阿里云镜像，避免 pypi.org 缓慢/超时（CI 境外构建不传此参数，走默认官方源）
 docker compose build \
+  --build-arg APT_MIRROR=mirrors.aliyun.com \
   --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ \
   --build-arg PIP_TRUSTED_HOST=mirrors.aliyun.com \
   chipdeep

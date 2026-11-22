@@ -5,8 +5,12 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     TZ=Asia/Shanghai
 
+# APT 源：默认 deb.debian.org（境外 CI），国内 VM 构建时 --build-arg APT_MIRROR=mirrors.aliyun.com
+ARG APT_MIRROR=deb.debian.org
 # cron：定时调度；tzdata：时区；ca-certificates：HTTPS（Tushare/飞书）
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list 2>/dev/null; \
+    sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null; \
+    apt-get update && apt-get install -y --no-install-recommends \
         cron tzdata ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
