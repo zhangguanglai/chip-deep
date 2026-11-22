@@ -1,0 +1,28 @@
+# chip-deep 单机编排（生产 / 云 VM）
+# 启动： docker compose up -d
+# 日志： docker compose logs -f --tail 100 chipdeep
+#
+# 数据/日志/备份通过宿主机目录持久化（VM 上由 .env 指定到 /data/chipdeep/* ）。
+# 不映射任何端口：本系统是后台管道，结果经飞书推送 + 报告文件，不暴露攻击面。
+services:
+  chipdeep:
+    build: .
+    image: chipdeep:latest
+    container_name: chipdeep
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - TZ=Asia/Shanghai
+      - LOG_DIR=/app/logs
+      - BACKUP_DIR=/app/backups
+      - BACKUP_KEEP=14
+    volumes:
+      - ${DATA_DIR_HOST:-./data}:/app/data
+      - ${LOG_DIR_HOST:-./logs}:/app/logs
+      - ${BACKUP_DIR_HOST:-./backups}:/app/backups
+    healthcheck:
+      test: ["CMD", "python", "-m", "chipdeep.ops.health_check", "--post-deploy"]
+      interval: 6h
+      timeout: 120s
+      retries: 2
+      start_period: 60s

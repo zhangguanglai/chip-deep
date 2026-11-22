@@ -20,7 +20,7 @@ v2.9.2 重构前，**35+ 处**代码各自用 `os.path.dirname(__file__)` 推导
 """
 import os
 
-# chipdeep/ 的父目录 = 项目根（engine2.0/）
+# chipdeep/ 的父目录 = 项目根（仓库根）
 PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(PKG_DIR)
 

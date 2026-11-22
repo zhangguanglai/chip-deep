@@ -152,7 +152,7 @@ python backtest_guard.py --pool tech --splits auto     # 25% / 50% / 75%，耗�
 
 ```bash
 # A. per-star 表（新样本；含日级）+ alpha/beta 与去极值检验 —— 仓库内已固化
-python docs/analysis/scripts/star_signal_audit.py --pool tech
+python scripts/analysis/star_signal_audit.py --pool tech
 # B. 多切分点稳健性（127 秒）
 python backtest_guard.py --pool tech --splits auto
 # C. 硬编码残留检查（应只命中注释）

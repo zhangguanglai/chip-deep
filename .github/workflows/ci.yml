@@ -1,19 +1,14 @@
 name: CI
 
-# chip-deep engine2.0 持续集成
+# chip-deep 持续集成（v2 增强版）
 #
-# v3.0 变更（方案 A · 步0）：
-#   1. **跑全部测试文件**（原只跑 test_static.py → 40 项里 26 项永不执行）；
-#   2. 不再需要真实凭据：测试已改为"无 TUSHARE_TOKEN 也可运行"
-#      （`chipdeep/__init__.py` 惰性门面 + provider 惰性构造），
-#      需要行情的 3 条运行时用例会在无 token 时**跳过**而不是报错；
-#   3. **不安装第三方依赖**：pandas/numpy/tushare 缺失时，
-#      相关测试自行 skip，静态与数据安全测试仍全跑。
+# 三个并行 job：
+#   tests       语法编译 + 全部测试（保留原有 6 个测试文件，无凭据/无第三方依赖也能过）
+#   lint        ruff 致命错误检查 + 防误提交 .env / *.db（不做风格门禁，避免阻断存量代码）
+#   docker      镜像构建校验（验证 Dockerfile 可构建、包可导入）
 #
-# 本地等价命令：
-#   python tests/test_guards.py && python tests/test_data_safety.py \
-#     && python tests/test_static.py && python tests/test_star_rules.py \
-#     && python tests/test_contract.py && python tests/test_golden.py
+# 触发：push / pull_request / workflow_dispatch
+# 本地等价：见各步骤注释。
 
 on:
   push:
@@ -25,15 +20,14 @@ jobs:
   tests:
     name: 语法编译 + 全部测试
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: engine2.0
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
 
       - name: 全量语法编译
         run: python -m compileall -q chipdeep
@@ -55,3 +49,70 @@ jobs:
 
       - name: 黄金基线覆盖断言 + 端到端回归
         run: python tests/test_golden.py -v
+
+  lint:
+    name: 静态检查（致命错误 + 防误提交密钥/数据）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装 ruff
+        run: pip install --no-cache-dir ruff
+
+      - name: ruff 致命错误检查（语法/不可达/断言错误——不做风格门禁，不误报 star-import）
+        # 注：F821(未定义名) 暂未纳入，因存量代码 intraday.py/core.py 有 2 处
+        # 疑似死代码中的潜在未定义名，留待后续单独排查（见方案文档备注）。
+        run: ruff check .
+
+      - name: 禁止 .env / 数据库入库
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$|\.db$|\.db-wal$|\.db-shm$'; then
+            echo "::error::检测到 .env 或 .db 被 git 跟踪——必须加入 .gitignore 并移除"; exit 1
+          fi
+          echo "OK: no .env / .db tracked"
+
+      - name: 密钥扫描（gitleaks，工作树）
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: detect --no-git -f json --report-path gitleaks.json --exit-code 0
+        continue-on-error: true
+
+      - name: 上传 gitleaks 报告（仅排查用，不阻断）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-report
+          path: gitleaks.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  docker:
+    name: 镜像构建校验
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 构建镜像（带缓存，不推送）
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          push: false
+          tags: chipdeep:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 验证容器可导入 chipdeep
+        run: |
+          docker run --rm chipdeep:ci python -c "import chipdeep; print('version', chipdeep.__version__)"
+          docker run --rm chipdeep:ci python -m chipdeep.ops.health_check --post-deploy --json || echo "(health exit nonzero expected in CI — no data)"

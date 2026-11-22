@@ -14,9 +14,9 @@
 
 运行
 ----
-    python -m unittest discover -s engine2.0/tests -v
+    python -m unittest discover -s tests -v
     # 或
-    python engine2.0/tests/test_static.py
+    python tests/test_static.py
 """
 import ast
 import os
@@ -35,7 +35,7 @@ CORE_PATH = [
 ]
 
 # 扫描时跳过的目录（顶层文件夹名 + 包内不需要扫的）
-SKIP_DIRS = {"__pycache__", "data", "archive", ".reasonix", "tests", ".git"}
+SKIP_DIRS = {"__pycache__", "data", ".screenshots", ".reasonix", "tests", ".git"}
 
 
 def _tree(path):
@@ -186,10 +186,8 @@ class TestPoolConfigSingleSource(unittest.TestCase):
 class TestCoreModulesImportable(unittest.TestCase):
     """P0-A（运行时）: 以项目**真实方式**导入核心模块。
 
-    注意: 目录名 `engine2.0` 含点号且以数字开头，**不是合法的 Python 标识符**，
-    因此 `import engine2.0` 在语法层面就不可能成功。本项目的标准做法是
-    `sys.path.insert(0, engine2.0)` + 绝对导入（见 run_daily.py / report.py）。
-    此处验证的正是这条真实路径。
+    注意: 代码位于仓库根的 `chipdeep/` 包；测试通过 `sys.path.insert(0, ROOT)`
+    （ROOT = 仓库根）+ 绝对导入验证。此处验证的正是这条真实路径。
     """
 
     def test_core_modules_import(self):

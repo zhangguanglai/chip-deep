@@ -1,0 +1,16 @@
+data/
+backups/
+logs/
+__pycache__/
+*.pyc
+.git/
+.github/
+docs/
+archive/
+docs/delivery/
+skills/
+.env
+*.db
+*.db-wal
+*.db-shm
+*.log

@@ -4,7 +4,7 @@
 这是本项目**第一次**能对策略规则做直接单元测试（此前规则埋在 720 行函数里）。
 
 依赖 core（间接依赖 tushare）；CI 无依赖时自动跳过。
-运行: python engine2.0/tests/test_star_rules.py
+运行: python tests/test_star_rules.py
 """
 import os
 import sys

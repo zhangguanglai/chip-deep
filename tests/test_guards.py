@@ -29,7 +29,7 @@ PKG = os.path.join(ROOT, "chipdeep")
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-SKIP_DIRS = {"__pycache__", "data", "archive", ".reasonix", "tests", ".git"}
+SKIP_DIRS = {"__pycache__", "data", ".reasonix", "tests", ".git"}
 
 # 捕获这些异常名且函数体"无可观测动作"，视为"静默吞异常"
 BROAD = {"Exception", "BaseException"}

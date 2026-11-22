@@ -1,4 +1,4 @@
-# chip-deep · engine2.0
+# chip-deep
 
 A股**筹码动能**监控引擎：基于 Tushare 的筹码分布（cyq_chips / cyq_perf）计算主力吸筹/派发动能，按**星级**输出每日信号，并保留完整回测飞轮。
 
@@ -34,7 +34,7 @@ A股**筹码动能**监控引擎：基于 Tushare 的筹码分布（cyq_chips / 
 ## 快速开始
 
 ```bash
-cd engine2.0
+# 在仓库根目录执行（README 所在目录）
 
 # 1) 配置 Tushare token（环境变量，勿写入文件）
 export TUSHARE_TOKEN=xxxxxxxx        # PowerShell: $env:TUSHARE_TOKEN="xxxx"
@@ -137,7 +137,7 @@ python tests/regen_golden.py --dry-run   # 查看行为差异（不写文件）
 > v2.9.2 起代码已收纳进 **`chipdeep/` 包**（按分层组织），根目录只留入口与配置。
 
 ```
-engine2.0/
+chip-deep/ (仓库根)
 ├── chipdeep/                  ★ Python 包（分 6 层 + 2 个叶子模块）
 │   ├── __init__.py            ★ 惰性门面（导入零副作用，PEP 562）
 │   ├── paths.py               ★ 唯一路径权威（ROOT/DATA_DIR/RAW_DB/CONFIG_TOML/pool_db）
@@ -167,15 +167,17 @@ engine2.0/
 ├── tests/                     ★ 40 项测试（static 14 / star_rules 20 / contract 5 / golden 1）
 ├── schema/                    DDL 落盘（predictions 52 列 / raw_data 6 表）
 ├── docs/
+│   ├── devops/                ★ CI/CD / 部署 / 运维 Runbook / 用户指引
 │   ├── methodology/           ★ 方法论资产（证伪手册 / 负结论 / 接入指南）
 │   ├── analysis/              策略分析报告（含证伪记录）
 │   └── reports/               批量报告归档
-├── 项目交付/                   PRD / 技术方案 / 测试报告 / 结案报告
-├── archive/                   历史归档（v2.7 文档 · LEGACY · reasonix 产物）
+├── docs/delivery/              冻结的交付包（PRD / 技术方案 / 测试报告 / 结案报告）
+├── scripts/                   运维脚本（VM 引导 / 部署 / 数据迁移 / cron）+ analysis/
+├── archive/                   历史归档（v2.7 文档 · LEGACY · reasonix · 已废弃手册）
 ├── data/                      ★ 运行时数据（.gitignore，不入库；1.6 GB）
+├── pyproject.toml             ruff 等工具配置
 ├── config.toml                池标的列表等
 ├── architecture.md            架构设计（v2.9）
-├── chip_deep_ops_manual.md    运维手册
 └── requirements.txt
 ```
 

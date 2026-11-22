@@ -1,4 +1,4 @@
-# chip-deep engine2.0 运行依赖
+# chip-deep 运行依赖
 # 安装: pip install -r requirements.txt
 #
 # 注: tests/ 下的静态回归测试**仅依赖标准库**，不需要本文件即可运行。

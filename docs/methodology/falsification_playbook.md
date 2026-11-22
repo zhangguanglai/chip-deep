@@ -124,7 +124,7 @@ python tests/test_golden.py
 
 **怎么用**：CI 与本地都能跑，秒级完成，无需数据/凭据。
 ```bash
-python -m unittest discover -s engine2.0/tests -q
+python -m unittest discover -s tests -q
 ```
 
 **真实案例**：

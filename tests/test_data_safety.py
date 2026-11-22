@@ -284,6 +284,47 @@ class TestQualityGateCapabilities(StorageTestCase):
         self.assertIn("2 可打标行", msg, msg)
         self.assertEqual(results[-1][0], "FAIL", "0%% 覆盖率应判 FAIL: %s" % msg)
 
+    def test_coverage_cliff_is_caught(self):
+        """[10] 覆盖瀑布：**故意**造出"每天都有数据、但覆盖率塌陷"的场面。
+
+        这正是 2026-10-10 真实发生的事 —— 下载管道损坏后，2026-09-21~09-30 的
+        `raw_daily` 只剩 1~2/434、`raw_perf` 只剩 1、`raw_turnover` 为 0，
+        而按"该日期是否有行"看是**完整**的，于是**所有既有检查都放过**（含 [2] 完整性，
+        因为它只看最新一天的列非空笔数，而那天恰好有 2 行）。
+        若本检查写成恒真条件，或阈值定得抓不到塌陷，此测试必须失败。
+        """
+        from chipdeep.config.medical import CODES as MED
+        from chipdeep.config.tech import CODES as TECH
+        from chipdeep.tools.verify_data_quality import check_coverage_cliff, results
+
+        ref = sorted(set(TECH) | set(MED))
+        self.assertGreater(len(ref), 100, "参考标的集过小，检查将失去意义")
+        raw = self._raw()
+        days = _seed_calendar(raw, 20)
+        row = "INSERT OR REPLACE INTO raw_daily VALUES(?,?,?,?,?,?,?,?)"
+
+        # 阶段 1：每天只有 2 只 → "日期级完整"，但覆盖率 2/386
+        for d in days:
+            for code in ref[:2]:
+                raw.execute(row, (code, d, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0))
+        raw.commit()
+        results.clear()
+        check_coverage_cliff(raw, recent=20)
+        msgs = [(lv, m) for lv, _sec, m in results]
+        self.assertTrue(
+            any(lv == "FAIL" and "raw_daily" in m and "覆盖 <50%" in m for lv, m in msgs),
+            "覆盖率塌陷未被抓出（检查可能是恒真的）: %s" % msgs)
+
+        # 阶段 2：把 raw_daily 补满 → 该表必须转 PASS（证明不是"永远 FAIL"的假防线）
+        raw.executemany(row, [(c, d, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+                              for d in days for c in ref])
+        raw.commit()
+        results.clear()
+        check_coverage_cliff(raw, recent=20)
+        daily = [lv for lv, _s, m in results if "raw_daily" in m]
+        self.assertTrue(daily, "raw_daily 未产生 [10] 结果: %s" % results)
+        self.assertNotEqual(daily[0], "FAIL", "补满后 raw_daily 仍判 FAIL: %s" % results)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -39,5 +39,5 @@ python -m unittest discover -s tests -q            # 01  实测 77/77 OK (skippe
 python verify_data_quality.py                      # 02  实测 PASS=18 WARN=8 FAIL=0
 python backtest_guard.py --pool tech --splits auto # 03  实测 15 策略 × 3 切分点 = 0/3
 python capacity_check.py --pool all --max-positions 10   # 04  暴露容量死结
-python docs/analysis/scripts/star_signal_audit.py  # 星级信号体检（per-star / 超额 / 去极值）
+python scripts/analysis/star_signal_audit.py  # 星级信号体检（per-star / 超额 / 去极值）
 ```

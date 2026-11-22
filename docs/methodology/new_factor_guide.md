@@ -144,7 +144,7 @@ NAME = "newpool"
 - [ ] 写下 **kill criteria**（什么结果算失败）—— 防事后找理由
 
 ### 改完代码
-- [ ] `python -m unittest discover -s engine2.0/tests -q` —— **40 项必须全过**
+- [ ] `python -m unittest discover -s tests -q` —— **40 项必须全过**
 - [ ] `python backtest_guard.py --pool tech --strategy 你的策略 --no-split` —— 先看单段是否合理
 - [ ] `python backtest_guard.py --pool tech --strategy 你的策略 --splits auto` —— **多切分点**
 - [ ] 确认**随机对照** ≥90%（框架自动算）

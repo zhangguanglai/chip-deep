@@ -116,7 +116,7 @@
 |:--|:--|:--|
 | **负结论登记册 11 条** | `docs/methodology/negative_results.md` | 每条含"可推翻条件" → 下次启动新想法先查这里，省掉重复验证 |
 | **证伪手册 10 条检查** | `docs/methodology/falsification_playbook.md` | 新增检查 9（去极值/留一）、检查 10（代码级 mutation 自检） |
-| **可复跑的"信号体检"脚本** | `docs/analysis/scripts/star_signal_audit.py` | 一条命令跑完 per-star / 超额 / beta / 行业 / 日级配对 / 稳健性 / **去极值** —— 换成任何新因子都能用 |
+| **可复跑的"信号体检"脚本** | `scripts/analysis/star_signal_audit.py` | 一条命令跑完 per-star / 超额 / beta / 行业 / 日级配对 / 稳健性 / **去极值** —— 换成任何新因子都能用 |
 | **恢复后的数据** | `data/tech.db` `data/medical.db` | T+10 标签 97%+，覆盖 373/381 交易日（此前 158 天） |
 | **能跑的 77 项测试** | `tests/` | 无凭据、无第三方依赖也能全过；含**语义守卫 + mutation 自检** |
 | **真正会跑的 CI** | `.github/workflows/ci.yml` | 6 个测试文件全部执行（此前只跑 1 个、且从未入库） |

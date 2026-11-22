@@ -1,0 +1,92 @@
+name: CD
+
+# chip-deep 持续部署（v1）
+#
+# 触发：push 到 main（合并 PR 后）/ 手动 workflow_dispatch
+# 流程：SSH 到 VM → 执行 scripts/deploy.sh（git pull + 构建 + 重启 + 健康检查 + 失败回滚）
+#       → 根据结果飞书通知（成功 / 失败）。
+#
+# 并发：同一时间只允许一个部署（cancel-in-progress: false，排队而非打断）。
+# 前置：GitHub 仓库需配置以下 Secrets：
+#   VM_HOST / VM_USER / VM_SSH_KEY / FEISHU_WEBHOOK / FEISHU_SECRET(可选)
+# VM 上的代码路径固定 /opt/chipdeep（由 bootstrap_vm.sh 创建）。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: 部署到生产 VM
+    runs-on: ubuntu-latest
+    # 可选：在仓库 Settings → Environments → production 配置「必需审核人」做部署审批
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 加载 VM SSH 私钥
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.VM_SSH_KEY }}
+
+      - name: 已知主机指纹（首次连接接受，后续校验）
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H ${{ secrets.VM_HOST }} >> ~/.ssh/known_hosts 2>/dev/null || true
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: 远程执行部署（build → up → 健康检查，失败自动回滚）
+        id: deploy
+        run: |
+          ssh -o StrictHostKeyChecking=accept-new \
+              ${{ secrets.VM_USER }}@${{ secrets.VM_HOST }} \
+              'bash /opt/chipdeep/scripts/deploy.sh'
+
+      - name: 飞书通知
+        if: always()
+        env:
+          DEPLOY_STATUS: ${{ steps.deploy.outcome }}
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          FEISHU_SECRET: ${{ secrets.FEISHU_SECRET }}
+          COMMIT_SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -uo pipefail
+          [ -n "$FEISHU_WEBHOOK" ] || { echo "FEISHU_WEBHOOK 未配置，跳过通知"; exit 0; }
+          if [ "$DEPLOY_STATUS" = "success" ]; then
+            TITLE="✅ chip-deep 部署成功"
+          else
+            TITLE="🚨 chip-deep 部署失败"
+          fi
+          TEXT="$TITLE
+          提交: ${COMMIT_SHA:0:9}
+          操作人: $ACTOR
+          时间: $(date -u -d '+8 hours' '+%Y-%m-%d %H:%M:%S') CST
+          工作流: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # 签名（若配置 FEISHU_SECRET）
+          TS=$(date +%s)
+          SIGN=""
+          if [ -n "$FEISHU_SECRET" ]; then
+            SIGN=$(printf '%s\n%s' "$TS" "$FEISHU_SECRET" | openssl dgst -sha256 -hmac "$FEISHU_SECRET" -binary | base64)
+          fi
+          python3 - "$FEISHU_WEBHOOK" "$TS" "$SIGN" "$TEXT" <<'PY'
+          import json, sys, urllib.request
+          url, ts, sign, text = sys.argv[1:5]
+          payload = {"msg_type": "text", "content": {"text": text}}
+          if ts and sign:
+              payload["timestamp"] = ts
+              payload["sign"] = sign
+          req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                                       headers={"Content-Type": "application/json"})
+          try:
+              with urllib.request.urlopen(req, timeout=10) as r:
+                  print("feishu notify:", r.read().decode()[:120])
+          except Exception as e:
+              print("feishu notify failed:", e); sys.exit(0)
+          PY

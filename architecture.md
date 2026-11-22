@@ -36,7 +36,7 @@
 **重构后**：代码收纳进 `chipdeep/` 包，按 6 层组织；引入 **`paths.py` 作为唯一路径权威**。
 
 ```
-engine2.0/
+chip-deep/ (仓库根)
 ├── chipdeep/
 │   ├── paths.py         ★ 唯一路径权威（ROOT / DATA_DIR / RAW_DB / CONFIG_TOML / pool_db()）
 │   ├── primitives/      原语层：chip_momentum · market_momentum · models
@@ -49,7 +49,7 @@ engine2.0/
 │   ├── config/          配置层（唯一权威）：tech · medical
 │   └── pools/           池逻辑：medical_momentum
 ├── <4 个兼容入口>.py      run_daily / backtest_guard / capacity_check / verify_data_quality
-├── tests/ · schema/ · docs/ · 项目交付/ · archive/ · data/
+├── tests/ · schema/ · docs/ · archive/ · data/
 └── config.toml · README.md · architecture.md · requirements.txt
 ```
 
@@ -317,4 +317,4 @@ engine2.0/
 
 ---
 
-*本文档为 engine2.0 的权威架构参考。使用说明见 `README.md`；分析结论见 `docs/analysis/`。*
+*本文档为本仓库的权威架构参考。使用说明见 `README.md`；分析结论见 `docs/analysis/`。*

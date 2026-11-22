@@ -13,8 +13,8 @@
 
 用法::
 
-    python docs/analysis/scripts/data_asset_review.py            # 全部
-    python docs/analysis/scripts/data_asset_review.py --quick     # 跳过 raw_chips 全表扫描（约 30s → 1s）
+    python scripts/analysis/data_asset_review.py            # 全部
+    python scripts/analysis/data_asset_review.py --quick     # 跳过 raw_chips 全表扫描（约 30s → 1s）
 """
 import argparse
 import os
@@ -22,7 +22,7 @@ import sqlite3
 import sys
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 

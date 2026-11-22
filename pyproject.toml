@@ -1,0 +1,23 @@
+[project]
+name = "chipdeep"
+version = "3.0.0"
+description = "A 股筹码动能监控引擎（筹码形态观察工具）"
+requires-python = ">=3.12"
+readme = "README.md"
+
+[tool.ruff]
+line-length = 100
+
+# CI lint 门禁：只拦截会破坏运行的硬错误（语法 / 导入 / f-string）。
+# F821（未定义名）暂不纳入 —— 存量 intraday.py / engine/core.py 各有 1 处疑似死代码，
+# 留待后续单独排查，避免重构一上来就让 CI 变红。
+[tool.ruff.lint]
+select = ["E9", "F63", "F7"]
+exclude = [
+    "data",
+    ".git",
+    "__pycache__",
+    ".ruff_cache",
+    ".screenshots",
+    ".reasonix",
+]

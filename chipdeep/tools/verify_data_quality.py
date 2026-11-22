@@ -22,6 +22,7 @@
     [7] 时效     库内最新 T_day vs raw_daily 最新交易日
     [8] schema 漂移  schema/*.sql（唯一 DDL 权威）vs 实际 DB 列名/顺序
     [9] 标签覆盖 已打标 / **可打标**（T+10 已在日历内）比例，<90% 判 FAIL
+    [10] 覆盖瀑布 逐标的覆盖率是否在某天塌陷（<50% 判 FAIL）—— 抓"日期级看似完整"
 """
 import argparse
 import os
@@ -43,6 +44,53 @@ results = []   # (level, section, message)
 
 def add(level, section, msg):
     results.append((level, section, msg))
+
+
+def check_coverage_cliff(raw, recent=20):
+    """[10] 覆盖瀑布：检测"日期级看似完整、但逐标的覆盖已塌陷"。
+
+    **为什么必须新增这条**（2026-10-10 实测）：下载管道在 2026-09-19 损坏后，
+    09-21~09-30 的 `raw_daily` 只剩 **1~2/434**、`raw_perf` 只剩 **1**、`raw_turnover` 为 **0**，
+    10-08/10-09 完全为 **0** —— 而当时**所有既有检查都通过**：
+      * 按"某日期是否有数据"查缺口 → 每天至少 1 行 → 被判定为"零缺日"；
+      * [2] 完整性只看**最新一天**若干列的非空笔数，而那天恰好有 2 行 → 照样通过。
+    结果：**8 个交易日的覆盖率塌陷无人发现**，直到用逐标的缺口核对才暴露。
+
+    本检查按天统计「覆盖标的数 / 参考标的数」，并且**把"日历里该有、数据里完全没有"
+    的日子也算进来** —— 因此管道停更同样会被抓出（覆盖率 0%）。
+    阈值：<50% 判 FAIL，<90% 判 WARN。仅考察**今天之前**的交易日（避开当日盘后未落库）。
+    """
+    from chipdeep.config.medical import CODES as MED
+    from chipdeep.config.tech import CODES as TECH
+    ref = len(set(TECH) | set(MED))
+    today = time.strftime('%Y%m%d')
+    days = [r[0] for r in raw.execute(
+        'SELECT cal_date FROM raw_cal WHERE is_open=1 AND cal_date<? '
+        'ORDER BY cal_date DESC LIMIT ?', (today, recent))]
+    days.reverse()
+    if not days:
+        add('WARN', '[10] 覆盖瀑布', '日历中无可用交易日（截至 %s）' % today)
+        return
+    for table in ('raw_daily', 'raw_chips', 'raw_perf', 'raw_turnover'):
+        # 每表**一条** GROUP BY 查询（而非逐日 20 条）—— 在 1,630 万行的 raw_chips 上
+        # 逐日查询会让门禁从 2s 变成 52s。
+        rows = dict(raw.execute(
+            'SELECT trade_date, COUNT(DISTINCT ts_code) FROM %s '
+            'WHERE trade_date>=? GROUP BY trade_date' % table, (days[0],)).fetchall())
+        cliffs, lows = [], []
+        for d in days:
+            n = rows.get(d, 0)
+            if n < ref * 0.5:
+                cliffs.append('%s:%d/%d' % (d, n, ref))
+            elif n < ref * 0.9:
+                lows.append('%s:%d/%d' % (d, n, ref))
+        if cliffs:
+            add('FAIL', '[10] 覆盖瀑布', '%s: 最近 %d 个交易日中有 %d 天覆盖 <50%% → %s'
+                % (table, len(days), len(cliffs), cliffs[:4]))
+        elif lows:
+            add('WARN', '[10] 覆盖瀑布', '%s: %d 天覆盖 <90%% → %s' % (table, len(lows), lows[:4]))
+        else:
+            add('PASS', '[10] 覆盖瀑布', '%s: 最近 %d 个交易日覆盖均 ≥90%%' % (table, len(days)))
 
 def pool_codes(name):
     if name == 'tech':
@@ -230,6 +278,8 @@ def main():
 
     # [8] raw_data.db 的 schema 漂移（曾漏建 raw_turnover，使 turnover 静默为 0）
     check_schema_drift('raw_data.db', raw, 'raw')
+    # [10] 覆盖瀑布（曾因"日期级完整"漏掉 8 个交易日的覆盖率塌陷）
+    check_coverage_cliff(raw)
 
     schemas = {}
     for p in pools:

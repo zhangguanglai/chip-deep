@@ -13,7 +13,7 @@ description: 一键执行 chip-deep 每日全量筹码批量扫描（科技/医�
 ## 运行
 
 ```bash
-cd C:\Users\13826\projects\chip-deep\engine2.0
+cd C:\Users\13826\projects\chip-deep
 
 # 一键分析 (自动检测日期+下载+分析+入库)
 python run_daily.py                   # 科技池 171只

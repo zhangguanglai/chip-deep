@@ -16,9 +16,9 @@
 
 用法::
 
-    python docs/analysis/scripts/star_signal_audit.py                 # 两池全测
-    python docs/analysis/scripts/star_signal_audit.py --pool tech
-    python docs/analysis/scripts/star_signal_audit.py --json out.json
+    python scripts/analysis/star_signal_audit.py                 # 两池全测
+    python scripts/analysis/star_signal_audit.py --pool tech
+    python scripts/analysis/star_signal_audit.py --json out.json
 
 设计口径（与文档一致，勿轻易改动，否则结论不可比）：
     HOLD=10（T→T+10，主窗口）；beta 窗口 60 日、最少 40 个观测；块长 10 ≈ 一个持有期；
@@ -33,7 +33,7 @@ import sys
 import numpy as np
 import pandas as pd
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 

@@ -53,7 +53,10 @@ class TushareLocalProvider:
         rows = con.execute(
             'SELECT cal_date, is_open FROM raw_cal WHERE cal_date BETWEEN ? AND ?',
             (start_date, end_date)).fetchall()
-        if len(rows) >= 10:
+        # v3.0.0 修复：原实现只判 `len(rows) >= 10` 就返回缓存，**不看区间是否覆盖**。
+        # 后果：请求 2026-10 的日历会拿到 2025-01~2026-09 的旧缓存并直接返回，
+        # 于是**新月份的交易日永远补不进来**（实测日历曾停在 20260930）。
+        if rows and rows[0][0] <= str(start_date) and rows[-1][0] >= str(end_date):
             import pandas as pd
             return pd.DataFrame(rows, columns=['cal_date', 'is_open'])
         df = self._pro.trade_cal(exchange=exchange, start_date=start_date, end_date=end_date)
@@ -144,6 +147,37 @@ class TushareLocalProvider:
                     con.execute('INSERT OR IGNORE INTO raw_perf VALUES(?,?,?,?)',
                                 (r['ts_code'], r['trade_date'], float(r['weight_avg']),
                                  float(r['winner_rate'])))
+        return df
+
+    # ── 换手率（daily_basic）────────────────────────────────
+    def daily_basic(self, ts_code=None, start_date=None, end_date=None):
+        """换手率缓存层。
+
+        **为什么必须补这个方法**：`raw_turnover` 在此之前**全仓没有任何写入者** ——
+        `core._read_turnover()` 会读它（turnover_today / turnover_5d / turnover_chg），
+        但没有任何代码写它，于是它只能靠 2026-07 之前的遗留脚本维护，之后永久停更
+        （实测停于 20260918，202607 缺 3,149 个(股,日)）。
+        "有读者、无写者"的数据表 = 三列静默为空，且**没有任何告警**。
+        """
+        con = _get_db()
+        rows = con.execute(
+            'SELECT ts_code, trade_date, turnover_rate FROM raw_turnover '
+            'WHERE ts_code=? AND trade_date BETWEEN ? AND ? ORDER BY trade_date',
+            (ts_code, start_date, end_date)).fetchall()
+        if rows and rows[-1][1] >= str(end_date):
+            import pandas as pd
+            return pd.DataFrame(rows, columns=['ts_code', 'trade_date', 'turnover_rate'])
+        df = self._pro.daily_basic(ts_code=ts_code, start_date=start_date, end_date=end_date,
+                                  fields='ts_code,trade_date,turnover_rate')
+        if df is not None and len(df) > 0:
+            import pandas as pd
+            with _db.transaction(con):
+                for _, r in df.iterrows():
+                    tr = r.get('turnover_rate')
+                    if tr is None or pd.isna(tr):
+                        continue
+                    con.execute('INSERT OR IGNORE INTO raw_turnover VALUES(?,?,?)',
+                                (r['ts_code'], r['trade_date'], float(tr)))
         return df
 
     # ── 批量下载 ────────────────────────────────────────────

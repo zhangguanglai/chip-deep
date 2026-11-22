@@ -154,8 +154,8 @@
 
 ```bash
 # 仓库内已固化；约 40 秒；只读，不写库，不需要 TUSHARE_TOKEN
-python docs/analysis/scripts/star_signal_audit.py              # 两池
-python docs/analysis/scripts/star_signal_audit.py --pool tech --json audit.json
+python scripts/analysis/star_signal_audit.py              # 两池
+python scripts/analysis/star_signal_audit.py --pool tech --json audit.json
 ```
 
 该脚本一次输出本文全部内容：per-star 表（acc/EV/池超额/中位/beta/β调整α/行业中性）、
