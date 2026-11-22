@@ -19,16 +19,10 @@ APP_HOME=/opt/chipdeep
 REPO_URL="${REPO_URL:-git@github.com:zhangguanglai/chip-deep.git}"
 DEPLOY_KEY=/root/.ssh/chipdeep_deploy
 
-echo "==> [1/5] 安装 Docker"
+echo "==> [1/5] 安装 Docker（Ubuntu 官方源 docker.io，免第三方 GPG/源，国内最稳）"
 if ! command -v docker >/dev/null 2>&1; then
   apt-get update
-  apt-get install -y ca-certificates curl gnupg lsb-release openssh-client git
-  install -m 0755 -d /etc/apt/keyrings
-  curl -fsSL https://mirrors.aliyun.com/docker-ce/linux/ubuntu/gpg | gpg --batch --no-tty --dearmor -o /etc/apt/keyrings/docker.gpg
-  chmod a+r /etc/apt/keyrings/docker.gpg
-  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://mirrors.aliyun.com/docker-ce/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
-  apt-get update
-  apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+  apt-get install -y ca-certificates curl openssh-client git docker.io docker-compose-v2
 fi
 docker --version
 docker compose version
