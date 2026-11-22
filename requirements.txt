@@ -4,6 +4,8 @@
 # 注: tests/ 下的静态回归测试**仅依赖标准库**，不需要本文件即可运行。
 
 tushare>=1.4.0        # 数据源（daily / cyq_chips / cyq_perf / daily_basic / trade_cal）
+six>=1.16.0           # tushare 1.4.x 的 trader 子模块运行时 `import six`，但未声明进 tushare 的 install_requires，
+                      # 干净容器构建会缺它 → import tushare 直接崩。必须显式钉住。
 pandas>=2.0.0         # tushare 返回 DataFrame，核心计算依赖
 numpy>=1.24.0         # 筹码分箱 / 直方图（core.analyze）
 toml>=0.10.2          # config.toml 读取（configs/tech.py）
