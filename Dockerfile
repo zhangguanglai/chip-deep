@@ -16,8 +16,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # 先装依赖（利用层缓存：requirements 不变则不重装）
+# PIP_INDEX_URL / PIP_TRUSTED_HOST 可在 build 时通过 --build-arg 覆盖（国内 VM 传阿里云镜像）；
+# 默认值指向官方 PyPI，不影响境外 CI 构建。
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG PIP_TRUSTED_HOST=pypi.org
+RUN pip install --no-cache-dir -i ${PIP_INDEX_URL} --trusted-host ${PIP_TRUSTED_HOST} -r requirements.txt
 
 COPY . /app
 
