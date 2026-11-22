@@ -6,7 +6,13 @@
 # 不映射任何端口：本系统是后台管道，结果经飞书推送 + 报告文件，不暴露攻击面。
 services:
   chipdeep:
-    build: .
+    build:
+      context: .
+      args:
+        # 国内 VM 构建加速：apt 与 pip 均走阿里云镜像（CI 直接构建 Dockerfile，不走 compose，不受影响）
+        APT_MIRROR: mirrors.aliyun.com
+        PIP_INDEX_URL: https://mirrors.aliyun.com/pypi/simple/
+        PIP_TRUSTED_HOST: mirrors.aliyun.com
     image: chipdeep:latest
     container_name: chipdeep
     restart: unless-stopped
