@@ -108,20 +108,29 @@ def send_scan_result(pool: str, date: str, written: int, errors: int,
     return send_text("\n".join(lines))
 
 
-def send_deploy(status: str, version: str = "", detail: str = "") -> bool:
+def _deploy_text(status: str, version: str = "", detail: str = "") -> str:
     icon = "✅" if status == "ok" else "🚨"
     lines = ["%s chip-deep 部署%s" % (icon, "成功" if status == "ok" else "失败")]
     if version:
         lines.append("版本: %s" % version)
     if detail:
         lines.append(detail)
-    return send_text("\n".join(lines))
+    return "\n".join(lines)
+
+
+def send_deploy(status: str, version: str = "", detail: str = "") -> bool:
+    ok, _ = _post(_text_payload(_deploy_text(status, version, detail)))
+    return ok
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="飞书告警工具")
     ap.add_argument("--test", action="store_true", help="发送一条测试消息验证连通性")
     ap.add_argument("--text", default=None, help="发送指定文本")
+    ap.add_argument("--deploy", choices=["ok", "fail"], default=None,
+                    help="发送部署结果通知（ok/fail）")
+    ap.add_argument("--version", default="", help="版本号或提交 SHA")
+    ap.add_argument("--detail", default="", help="附加详情（支持多行）")
     args = ap.parse_args(argv)
     if args.test:
         ok, msg = _post(_text_payload("chip-deep 告警通道测试 ✅ 如果你看到这条消息，说明飞书 webhook 配置成功。"))
@@ -130,6 +139,11 @@ def main(argv=None) -> int:
     if args.text is not None:
         ok = send_text(args.text)
         return 0 if ok else 1
+    if args.deploy:
+        ok, msg = _post(_text_payload(_deploy_text(
+            "ok" if args.deploy == "ok" else "fail", args.version, args.detail)))
+        print("deploy notify: %s — %s" % ("成功" if ok else "失败", msg))
+        return 0
     ap.print_help()
     return 0
 

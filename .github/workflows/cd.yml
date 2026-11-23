@@ -59,34 +59,11 @@ jobs:
         run: |
           set -uo pipefail
           [ -n "$FEISHU_WEBHOOK" ] || { echo "FEISHU_WEBHOOK 未配置，跳过通知"; exit 0; }
-          if [ "$DEPLOY_STATUS" = "success" ]; then
-            TITLE="✅ chip-deep 部署成功"
-          else
-            TITLE="🚨 chip-deep 部署失败"
-          fi
-          TEXT="$TITLE
-          提交: ${COMMIT_SHA:0:9}
+          if [ "$DEPLOY_STATUS" = "success" ]; then STATUS="ok"; else STATUS="fail"; fi
+          DETAIL="提交: ${COMMIT_SHA:0:9}
           操作人: $ACTOR
           时间: $(date -u -d '+8 hours' '+%Y-%m-%d %H:%M:%S') CST
           工作流: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          # 签名（若配置 FEISHU_SECRET）
-          TS=$(date +%s)
-          SIGN=""
-          if [ -n "$FEISHU_SECRET" ]; then
-            SIGN=$(printf '%s\n%s' "$TS" "$FEISHU_SECRET" | openssl dgst -sha256 -hmac "$FEISHU_SECRET" -binary | base64)
-          fi
-          python3 - "$FEISHU_WEBHOOK" "$TS" "$SIGN" "$TEXT" <<'PY'
-          import json, sys, urllib.request
-          url, ts, sign, text = sys.argv[1:5]
-          payload = {"msg_type": "text", "content": {"text": text}}
-          if ts and sign:
-              payload["timestamp"] = ts
-              payload["sign"] = sign
-          req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                                       headers={"Content-Type": "application/json"})
-          try:
-              with urllib.request.urlopen(req, timeout=10) as r:
-                  print("feishu notify:", r.read().decode()[:120])
-          except Exception as e:
-              print("feishu notify failed:", e); sys.exit(0)
-          PY
+          # 复用项目内已验证的签名实现（纯标准库，runner 自带 python3 即可运行）
+          python3 chipdeep/ops/alerts.py --deploy "$STATUS" --version "${COMMIT_SHA:0:9}" --detail "$DETAIL" \
+            || echo "飞书通知发送失败（不影响部署结果）"
