@@ -93,7 +93,7 @@ G0 接单 → G1 需求 → G2 方案 → G3 实现 → G4 独立验证 → G5 �
 
 ### 状态语义
 
-`pending` → `in_progress` → `submitted` → `verified` / `rework` → `approved` → `merged` → `released`；
+`todo` → `in_progress` → `submitted` → `verified` → `done`；
 任意阶段可 `blocked`（需人类输入）或 `cancelled`（范围撤销）。
 
 ### 返工与恢复

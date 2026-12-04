@@ -5,7 +5,7 @@
 
 ## TASK-0001 修复 F821 与盘中模块未定义名
 
-- **状态**：done（本地分支 `ai/task-0001-fix-f821`，待人类合并）
+- **状态**：verified（本地提交 `54d1813`，待人类 G6 合并）
 - **范围**：
   - `chipdeep/apps/intraday.py`：`core.pro` → `get_provider()`；删除 `_cg` 死代码。
   - `chipdeep/engine/core.py`：补 `STRUCT_DIRECTION`，修复 `get_struct_direction()`。

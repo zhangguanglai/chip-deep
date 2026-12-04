@@ -25,7 +25,7 @@ from chipdeep.storage import db as _db
 from chipdeep.version import VERSION
 
 __all__ = ["analyze", "analyze_one", "analyze_quick", "base_stars",
-           "auto_detect_today", "verify", "get_struct_direction", "VERSION"]
+           "auto_detect_today", "verify", "get_struct_direction", "STRUCT_DIRECTION", "VERSION"]
 
 log = logging.getLogger(__name__)
 
