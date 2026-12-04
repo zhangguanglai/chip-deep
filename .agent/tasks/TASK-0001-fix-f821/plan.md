@@ -10,7 +10,7 @@
 
 ## 步骤
 
-1. **建立基线**：在 `main` 上确认 8 个测试文件现状；记录 `ruff F821` 的 2 处报错。
+1. **建立基线**：在 `main` 上确认 6 个测试文件现状；记录 `ruff F821` 的 2 处报错。
 2. **修 core**：
    - 在 `_as_native()` 前新增 `STRUCT_DIRECTION`，覆盖 8 类结构；
    - `get_struct_direction` 改为查表；保留 `stars<=3` 时 up→none 的语义。
@@ -24,8 +24,8 @@
    - CI lint 注释更新，`ruff check . --no-cache`；
    - CI tests 增加两个新测试步骤。
 5. **加测试**：
-   - `test_struct_direction.py`：8 类映射 + 降级/保持/未知；
-   - `test_intraday_static.py`：AST 禁止 `pro` 导入、`_cg`、顶层 provider。
+   - `test_struct_direction.py`：8 类映射 + 降级/保持/未知 + 2 项 AST 源码守卫；
+   - `test_intraday_static.py`：AST 禁止 `pro` 导入、`_cg`、顶层 provider + 5 项融合标签纯函数。
 6. **补文档/小队资产**：AGENTS.md、docs/agent-squad、Issue/PR 模板、任务目录。
 7. **验证**：ruff + 8 个测试 + import + YAML 解析；独立 verifier 复跑；reviewer 评审。
 8. **提交**：本地分支提交，不 push、不合并；等待人类 G6。
@@ -34,7 +34,7 @@
 
 - 纯函数测试：不依赖 DB/token，CI 必跑；
 - AST 静态测试：不执行 intraday，避免网络/Tushare 依赖；
-- 全量回归：确认没有影响现有 86 项测试；
+- 全量回归：基线 75 项、最终 93 项；确认没有影响既有测试；
 - 黄金基线：无数据/token 时 skip，由人类在完整环境补跑。
 
 ## 回滚

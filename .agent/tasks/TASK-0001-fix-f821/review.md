@@ -35,5 +35,12 @@
 
 ## 五、复评
 
-- 已提交 `54d1813`，并请独立 reviewer 聚焦复评 B1–B4；复评结论补充在本节。
-- 当前自检结论：**代码可 APPROVE**；平台侧部署不在本任务范围。
+- **对象**：`6d99ff8`（`54d1813` 代码 + 记录提交）。
+- **结论**：**APPROVE**（代码与测试无剩余阻断项）。
+- **B1–B4 复核**：
+  - B1：`intraday_signal.py` 与原内联规则逐分支一致；reviewer 用 2 万组随机输入对比新旧实现，结果全同；5 个纯函数用例通过。
+  - B2：CI 已装 `numpy`；模拟“只有 numpy、屏蔽 tushare/pandas”环境，`test_struct_direction` 9 项全部真实执行；`python -S` 下仍有 2 项 AST + 9 项 intraday 执行。
+  - B3：`54d1813` 已提交；`6d99ff8` 补齐 `test-report.md` / `review.md` / `result.md`；AC-7 改为 `main..HEAD`；`spec`、`backlog` 标为 `verified`。
+  - B4：README 93 项与实测一致（21/13/13/20/6/2/9/9）。
+- **复评实测**：ruff 0；8 文件 93 项 0 failed；YAML 7 docs；`git status` 干净；未触碰 `data/`、`.env`、`base_stars()`。
+- **平台侧**：部署不在本任务范围；本机无 Docker/模型网关，未启动 AgentTeams。

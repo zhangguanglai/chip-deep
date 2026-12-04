@@ -1,7 +1,7 @@
 # TASK-0001 测试报告
 
 - **分支**：`ai/task-0001-fix-f821`
-- **代码提交**：`54d1813`（基线 `main` = `10ae783`）
+- **代码提交**：`54d1813`；**记录提交/最终 HEAD**：`6d99ff8`（基线 `main` = `10ae783`）
 - **环境**：Windows 10、Python 3.12.1、ruff 0.17.6
 - **结论**：AC-1..AC-8 全部 PASS；仓库侧闭环可交付人类 G6。
 
@@ -56,6 +56,6 @@ CI tests job 现安装最小依赖 `numpy`，同时新增测试本身带无依�
 
 ## 五、证据
 
-- 代码 diff：`git diff main..54d1813`
+- 代码 + 记录 diff：`git diff main..6d99ff8`
 - 任务产物：本目录 `spec.md` / `acceptance.md` / `plan.md` / `progress/` / `review.md` / `result.md`
 - 未改数据、未改 `base_stars()`、未提交 `.env` / `*.db`。
