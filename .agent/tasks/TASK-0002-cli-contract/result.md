@@ -5,7 +5,7 @@
 为 `chip-deep` 的四个 CLI 兼容入口补上 `--help` 契约测试并归档证据，全程**只新增文件、
 不改生产代码、不 push**。
 
-- **代码提交**：`PENDING`；**记录/最终 HEAD**：`PENDING`（`ai/task-0002-cli-contract`，基于 `4dd5920`）
+- **代码提交**：`390560c`；**记录/最终 HEAD**：见 `git rev-parse HEAD`（`ai/task-0002-cli-contract`，基于 `4dd5920`）
 - **变更规模**：新增 1 个测试文件（4 项测试）+ 4 个任务证据文档；生产代码 0 行改动。
 - **未做**：未 push、未合并、未发布、未改数据、未改 `base_stars()`、未新增因子/字段。
 
