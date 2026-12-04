@@ -14,7 +14,7 @@ kind: Worker
 metadata:
   name: dev-lead
 spec:
-  model: deepseek-v3.2          # TODO: 替换为网关注册的模型 ID
+  model: deepseek-v4-pro        # 网关注册的 DeepSeek 模型 ID
   runtime: deepseek-harness
   state: Running
   identity: |
@@ -55,7 +55,7 @@ kind: Worker
 metadata:
   name: repo-analyst
 spec:
-  model: deepseek-v3.2
+  model: deepseek-v4-pro
   runtime: deepseek-harness
   state: Running
   identity: |
@@ -91,7 +91,7 @@ kind: Worker
 metadata:
   name: python-dev
 spec:
-  model: deepseek-v3.2
+  model: deepseek-v4-pro
   runtime: deepseek-harness
   state: Running
   identity: |
@@ -129,7 +129,7 @@ kind: Worker
 metadata:
   name: verifier
 spec:
-  model: deepseek-v3.2
+  model: deepseek-v4-pro
   runtime: deepseek-harness
   state: Running
   identity: |
@@ -165,7 +165,7 @@ kind: Worker
 metadata:
   name: code-reviewer
 spec:
-  model: deepseek-v3.2
+  model: deepseek-v4-pro
   runtime: deepseek-harness
   state: Running
   identity: |
@@ -208,7 +208,7 @@ spec:
   peerMentions: true
   admin:
     name: admin
-    matrixUserId: "@admin:agentteams.local"   # TODO: 替换真实账号
+    matrixUserId: "@admin:matrix-local.agentteams.io:18080"
   workerMembers:
     - name: dev-lead
       role: team_leader
