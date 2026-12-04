@@ -14,7 +14,7 @@ kind: Worker
 metadata:
   name: dev-lead
 spec:
-  model: deepseek-v4-pro        # 网关注册的 DeepSeek 模型 ID
+  model: deepseek-flash        # DeepSeek V4.1 Flash（API 模型 ID）
   runtime: deepseek-harness
   state: Running
   identity: |
@@ -55,7 +55,7 @@ kind: Worker
 metadata:
   name: repo-analyst
 spec:
-  model: deepseek-v4-pro
+  model: deepseek-flash
   runtime: deepseek-harness
   state: Running
   identity: |
@@ -91,7 +91,7 @@ kind: Worker
 metadata:
   name: python-dev
 spec:
-  model: deepseek-v4-pro
+  model: deepseek-flash
   runtime: deepseek-harness
   state: Running
   identity: |
@@ -129,7 +129,7 @@ kind: Worker
 metadata:
   name: verifier
 spec:
-  model: deepseek-v4-pro
+  model: deepseek-flash
   runtime: deepseek-harness
   state: Running
   identity: |
@@ -165,7 +165,7 @@ kind: Worker
 metadata:
   name: code-reviewer
 spec:
-  model: deepseek-v4-pro
+  model: deepseek-flash
   runtime: deepseek-harness
   state: Running
   identity: |
