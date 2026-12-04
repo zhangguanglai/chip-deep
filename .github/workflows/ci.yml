@@ -30,9 +30,11 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: 安装测试所需最小依赖
-        # 只装 numpy：让 star_rules / contract 真正执行；tushare / pandas 等仍由
-        # 各测试在缺失时跳过，避免 CI 拉全量行情依赖。
-        run: python -m pip install --no-cache-dir numpy
+        # numpy：让 star_rules / contract 真正执行。
+        # toml：config/tech.py 在模块顶层加载 config.toml，data_safety 会导入它；
+        #       不装会在干净 runner 上直接 ModuleNotFoundError。
+        # tushare / pandas 等仍由各测试在缺失时跳过，避免 CI 拉全量行情依赖。
+        run: python -m pip install --no-cache-dir numpy toml
 
       - name: 全量语法编译
         run: python -m compileall -q chipdeep
