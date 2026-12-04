@@ -127,6 +127,8 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: 验证容器可导入 chipdeep
+        # 镜像 ENTRYPOINT 是 entrypoint.sh（前台跑 cron），必须覆盖为 python，
+        # 否则 `docker run image python ...` 实际会启动 cron 并一直挂住。
         run: |
-          docker run --rm chipdeep:ci python -c "import chipdeep; print('version', chipdeep.__version__)"
-          docker run --rm chipdeep:ci python -m chipdeep.ops.health_check --post-deploy --json || echo "(health exit nonzero expected in CI — no data)"
+          timeout 60s docker run --rm --entrypoint python chipdeep:ci -c "import chipdeep; print('version', chipdeep.__version__)"
+          timeout 60s docker run --rm --entrypoint python chipdeep:ci -m chipdeep.ops.health_check --post-deploy --json || echo "(health exit nonzero expected in CI — no data)"
