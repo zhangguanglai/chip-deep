@@ -15,6 +15,7 @@
 > | §二 的 21 个模块行数 | **19 个错误**（重新用 `ast` 量测：`core.py` 949 行、`analyze()` 621 行、`backtest_guard.py` 394 行、非 `__init__` 模块 25 个 / 4,365 行） |
 > | §一/§七 "tests 38 项"、`test_static` 12 项 | 现为 **76 项**（static 13 / star_rules 20 / contract 8 / golden 3 / **guards 21** / **data_safety 11**） |
 > | §八 ADR-3"禁止裸 except" | 该防线实测**恒真**（只查 `except:`，18 处 `except Exception: pass` 全部放行）；语义守卫见 `tests/test_guards.py` |
+> | §一/§七 测试数（历史） | **2026-12 TASK-0001 后为 93 项 / 8 个文件**；以 `README.md` 与 CI 为准 |
 > | "回测输出与重构前逐字段一致" | 当时**无法验证**：基线只覆盖 18/86 字段，而失效字段恰在未覆盖的 69 个之中（见评审 §6.3） |
 >
 > **权威文档**：

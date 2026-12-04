@@ -4,7 +4,9 @@ Depends on: core (for analyze function)
 """
 import tushare as ts, os, datetime, time
 import numpy as np
-from chipdeep.engine.core import analyze, analyze_one, VERSION, pro
+from chipdeep.engine.core import analyze, analyze_one, VERSION
+from chipdeep.primitives.intraday_signal import intraday_fused_signal
+from chipdeep.storage.provider import get_provider
 
 def _sina_realtime(ts_code):
     """Fetch real-time OHLCV from Sina Finance when Tushare data is unavailable (intraday).
@@ -49,6 +51,7 @@ def analyze_intraday(ts_code_input, trade_days=30):
         elif ts_code.startswith('8'): ts_code += '.BJ'
     
     import datetime as _dt2
+    pro = get_provider()
     _today = _dt2.date.today().strftime('%Y%m%d')
     
     # Check if today's cyq_chips is available
@@ -213,17 +216,10 @@ def analyze_intraday(ts_code_input, trade_days=30):
         _mm = _market_momentum()
         _real_regime = _mm[0] if _mm and _mm[3] is not None else 0
         r['intraday_regime'] = _real_regime
-        _g, _gn = _cg(r.get('D1',0), r.get('wr',0), r.get('cgs',0), _real_regime)
-        _st=r.get('stars',0); _struct=r.get('struct',''); _s5=r.get('struct_short',''); _d1=r.get('D1',0)
-        _smap={'短线强势↑↑':'up','短线反弹↑':'up','短线抄底🌱':'up','短线诱多⚠️':'down','短线走弱↓':'down','短线恐慌❄️':'down','短线分歧⇅':'none'}
-        _sb=_d1>=3 and r.get('D2',0)>=0.375 and r.get('D3',0)>=1.0 and r.get('D7',0)>=0.25
-        _brs=_st<=2 and _struct in ('恐慌出逃','边拉边出')
-        _sd=_smap.get(_s5,'none'); _bs=_sd=='up' and _d1>=3 and _s5 in ('短线强势↑↑','短线抄底🌱','短线反弹↑')
-        if _struct=='冰点洗盘': r['fused_signal']='🟡 波段看多'
-        elif _sb and _bs: r['fused_signal']='🟢 强共振'
-        elif _sb: r['fused_signal']='🟡 波段看多'
-        elif _brs: r['fused_signal']='🔴 全信号看空'
-        else: r['fused_signal']='⚪ 观望'
+        r['fused_signal'] = intraday_fused_signal(
+            r.get('stars', 0), r.get('struct', ''), r.get('struct_short', ''),
+            r.get('D1', 0), r.get('D2', 0), r.get('D3', 0), r.get('D7', 0),
+        )
     except Exception:  # noqa: BLE001 - fused_signal 为展示性附加标签
         pass
     
