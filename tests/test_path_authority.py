@@ -76,6 +76,8 @@ def _run_help(script, cwd):
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=HELP_TIMEOUT_SECONDS,
     )
 
