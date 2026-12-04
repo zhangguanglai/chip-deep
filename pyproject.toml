@@ -8,11 +8,11 @@ readme = "README.md"
 [tool.ruff]
 line-length = 100
 
-# CI lint 门禁：只拦截会破坏运行的硬错误（语法 / 导入 / f-string）。
-# F821（未定义名）暂不纳入 —— 存量 intraday.py / engine/core.py 各有 1 处疑似死代码，
-# 留待后续单独排查，避免重构一上来就让 CI 变红。
+# CI lint 门禁：拦截会破坏运行的硬错误（语法 / 导入 / f-string / 未定义名）。
+# TASK-0001：F821 已清零并纳入门禁；intraday.py 的 _cg 死代码已删除，
+# core.py 的 STRUCT_DIRECTION 映射已补全并由 tests/test_struct_direction.py 覆盖。
 [tool.ruff.lint]
-select = ["E9", "F63", "F7"]
+select = ["E9", "F63", "F7", "F821"]
 exclude = [
     "data",
     ".git",

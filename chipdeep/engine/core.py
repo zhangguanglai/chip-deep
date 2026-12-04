@@ -25,7 +25,7 @@ from chipdeep.storage import db as _db
 from chipdeep.version import VERSION
 
 __all__ = ["analyze", "analyze_one", "analyze_quick", "base_stars",
-           "auto_detect_today", "verify", "get_struct_direction", "VERSION"]
+           "auto_detect_today", "verify", "get_struct_direction", "STRUCT_DIRECTION", "VERSION"]
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,19 @@ def _get_pro():
     """惰性取 Provider 单例（导入本模块不再构造 Tushare 客户端）。"""
     from chipdeep.storage.provider import get_provider
     return get_provider()
+
+
+# 波段结构 → 回测方向。唯一权威；新增结构必须同步更新此表与测试。
+STRUCT_DIRECTION = {
+    '锁仓拉升': 'up',
+    '温和上涨': 'up',
+    '偏冷收集': 'up',
+    '冰点洗盘': 'up',
+    '砸盘吸筹': 'up',
+    '边拉边出': 'down',
+    '恐慌出逃': 'down',
+    '方向不明': 'none',
+}
 
 
 def _as_native(obj):
@@ -934,6 +947,8 @@ def get_struct_direction(struct, stars=None):
     if base == 'up' and stars is not None and stars <= 3:
         return 'none'
     return base
+
+
 def analyze_one(ts_code_input, trade_days=30, d_today_str=None, _preloaded=None, _market_regime=None, _cgs_strong=10, _pool_id="tech") -> SignalResult:
     """Wrapper around analyze() for CLI and batch use. Returns full dict with fused signal."""
     ts_code = ts_code_input

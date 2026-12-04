@@ -7,6 +7,9 @@ A股**筹码动能**监控引擎：基于 Tushare 的筹码分布（cyq_chips / 
 实现说明与验收证据见 [`docs/analysis/refactor_impl_20261004.md`](docs/analysis/refactor_impl_20261004.md)，
 代码评审见 [`docs/analysis/code_review_20261004.md`](docs/analysis/code_review_20261004.md)。
 
+> 🤖 **Agent 研发小队**：组织/流程/部署见 [`docs/agent-squad/README.md`](docs/agent-squad/README.md)，
+> Agent 进入仓库的硬约束与任务契约见 [`AGENTS.md`](AGENTS.md)。
+
 > ### ⚠️ 有效性声明（必读）
 > 本引擎的**信号有效性未被证实**。经 4 切分点 × 14 策略的稳健性复核，
 > **没有任何策略通过全部切分点**，且存在**结构性可执行性死结**
@@ -88,13 +91,15 @@ python backtest_guard.py --pool tech --strategy sig_4 --offsets 20 --sims 2000
 ## 测试与 CI
 
 ```bash
-# 全部 76 项；无需 TUSHARE_TOKEN，也无需第三方依赖（缺失时相关用例自动跳过）
+# 全部 93 项；无需 TUSHARE_TOKEN，也无需第三方依赖（缺失时相关用例自动跳过）
 python tests/test_guards.py        # 语义守卫 + mutation 自检（21 项，仅标准库）
-python tests/test_data_safety.py   # 数据安全回归（11 项，临时小库，不碰 data/）
+python tests/test_data_safety.py   # 数据安全回归（13 项，临时小库，不碰 data/）
 python tests/test_static.py        # 静态回归（13 项，仅标准库）
 python tests/test_star_rules.py    # 星级规则矩阵（20 项，纯函数）
-python tests/test_contract.py      # 返回值契约：键 + 类型 + schema（8 项）
-python tests/test_golden.py        # 黄金基线覆盖 + 端到端回归（3 项，需 data/*.db）
+python tests/test_contract.py      # 返回值契约：键 + 类型 + schema（6 项，2 项需 DB/token）
+python tests/test_golden.py        # 黄金基线覆盖 + 端到端回归（2 项，需 data/*.db + token）
+python tests/test_struct_direction.py  # 结构方向映射（9 项，纯函数 + 源码守卫）
+python tests/test_intraday_static.py   # 盘中模块静态契约 + 融合标签（9 项，AST/纯函数）
 
 # 改动 core.py 之前：强制黄金回归**不可跳过**（否则它会静默 skip，安全网形同不存在）
 CHIPDEEP_REQUIRE_GOLDEN=1 python tests/test_golden.py
@@ -110,7 +115,7 @@ python tests/regen_golden.py --dry-run   # 查看行为差异（不写文件）
 | `tests/test_contract.py` | 返回字段 ⊆ `models.SignalResult`（双向）**＋ 类型一致** ＋ 写入列 ⊆ schema |
 | `tests/test_golden.py` | `analyze_one` 与基线**逐字段（89/例）**一致 + **基线覆盖全部产出字段**的断言 |
 | `models.py` | `SignalResult` 契约（91 字段 TypedDict）+ `REQUIRED_FIELDS` |
-| `.github/workflows/ci.yml` | push / PR 自动跑 `compileall` + **全部 6 个测试文件** |
+| `.github/workflows/ci.yml` | push / PR 自动跑 `compileall` + **全部 8 个测试文件** |
 
 **已建立的回归防线**（v3.0.0 起每条都经过"能否被绕过"的实测）：
 
@@ -164,9 +169,10 @@ chip-deep/ (仓库根)
 ├── capacity_check.py          │ 保持 `python run_daily.py --pool tech` 可用
 ├── verify_data_quality.py     ┘
 │
-├── tests/                     ★ 40 项测试（static 14 / star_rules 20 / contract 5 / golden 1）
+├── tests/                     ★ 93 项测试（guards 21 / data_safety 13 / static 13 / star_rules 20 / contract 6 / golden 2 / struct_direction 9 / intraday_static 9）
 ├── schema/                    DDL 落盘（predictions 52 列 / raw_data 6 表）
 ├── docs/
+│   ├── agent-squad/           ★ Agent 研发小队：方案 / Runbook / 任务池 / AgentTeams 清单
 │   ├── devops/                ★ CI/CD / 部署 / 运维 Runbook / 用户指引
 │   ├── methodology/           ★ 方法论资产（证伪手册 / 负结论 / 接入指南）
 │   ├── analysis/              策略分析报告（含证伪记录）

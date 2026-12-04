@@ -3,7 +3,7 @@ name: CI
 # chip-deep 持续集成（v2 增强版）
 #
 # 三个并行 job：
-#   tests       语法编译 + 全部测试（保留原有 6 个测试文件，无凭据/无第三方依赖也能过）
+#   tests       语法编译 + 全部测试（8 个测试文件，无凭据也能过；缺依赖时相关用例 skip）
 #   lint        ruff 致命错误检查 + 防误提交 .env / *.db（不做风格门禁，避免阻断存量代码）
 #   docker      镜像构建校验（验证 Dockerfile 可构建、包可导入）
 #
@@ -18,7 +18,7 @@ on:
 
 jobs:
   tests:
-    name: 语法编译 + 全部测试
+    name: 语法编译 + 全部测试（最小依赖）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +28,15 @@ jobs:
           python-version: "3.12"
           cache: "pip"
           cache-dependency-path: requirements.txt
+
+      - name: 安装测试所需最小依赖
+        # numpy：让 star_rules / contract 真正执行。
+        # toml：config/tech.py 在模块顶层加载 config.toml，data_safety 会导入它；
+        #       不装会在干净 runner 上直接 ModuleNotFoundError。
+        # tushare / pandas 等仍由各测试在缺失时跳过，避免 CI 拉全量行情依赖。
+        # 不要加 --no-cache-dir：setup-python 的 cache: pip 会在 post 步骤
+        # 保存 ~/.cache/pip；该目录不存在时 post 步骤会失败。
+        run: python -m pip install numpy toml
 
       - name: 全量语法编译
         run: python -m compileall -q chipdeep
@@ -40,6 +49,12 @@ jobs:
 
       - name: 静态回归（符号 / 裸 except / 单一配置来源 / schema）
         run: python tests/test_static.py -v
+
+      - name: 结构方向映射（8 类 struct + 弱信号降级）
+        run: python tests/test_struct_direction.py -v
+
+      - name: 盘中模块静态契约（禁止 core.pro / _cg 回归）
+        run: python tests/test_intraday_static.py -v
 
       - name: 星级规则矩阵
         run: python tests/test_star_rules.py -v
@@ -63,10 +78,9 @@ jobs:
       - name: 安装 ruff
         run: pip install --no-cache-dir ruff
 
-      - name: ruff 致命错误检查（语法/不可达/断言错误——不做风格门禁，不误报 star-import）
-        # 注：F821(未定义名) 暂未纳入，因存量代码 intraday.py/core.py 有 2 处
-        # 疑似死代码中的潜在未定义名，留待后续单独排查（见方案文档备注）。
-        run: ruff check .
+      - name: ruff 致命错误检查（语法/导入/未定义名——不做风格门禁，不误报 star-import）
+        # F821 已纳入 pyproject.toml；存量 2 处未定义名已于 TASK-0001 修复。
+        run: ruff check . --no-cache
 
       - name: 禁止 .env / 数据库入库
         run: |
@@ -113,6 +127,8 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: 验证容器可导入 chipdeep
+        # 镜像 ENTRYPOINT 是 entrypoint.sh（前台跑 cron），必须覆盖为 python，
+        # 否则 `docker run image python ...` 实际会启动 cron 并一直挂住。
         run: |
-          docker run --rm chipdeep:ci python -c "import chipdeep; print('version', chipdeep.__version__)"
-          docker run --rm chipdeep:ci python -m chipdeep.ops.health_check --post-deploy --json || echo "(health exit nonzero expected in CI — no data)"
+          timeout 60s docker run --rm --entrypoint python chipdeep:ci -c "import chipdeep; print('version', chipdeep.__version__)"
+          timeout 60s docker run --rm --entrypoint python chipdeep:ci -m chipdeep.ops.health_check --post-deploy --json || echo "(health exit nonzero expected in CI — no data)"

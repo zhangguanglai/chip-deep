@@ -1,0 +1,66 @@
+name: Agent 任务
+description: 给 chip-deep Agent 研发小队创建可验收的工程任务
+title: "[AgentTask] "
+labels: ["agent-task"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先确认任务符合 `AGENTS.md` 的硬约束：不改信号结论、不新增因子、不碰数据、不合并/发布。
+        一个 Issue 对应一个任务、一个分支、一个 PR。
+  - type: input
+    id: task-id
+    attributes:
+      label: 任务 ID
+      description: 例如 TASK-0002；与 `.agent/tasks/<TASK-ID>/` 一致
+      placeholder: TASK-0002
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标
+      description: 一句话说明要解决什么问题，不要写“优化一下”
+      placeholder: 清理 intraday.py 的静默异常并补失败路径测试
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 范围
+      description: 允许改哪些文件/模块；明确非目标
+      placeholder: |
+        允许：chipdeep/apps/intraday.py、tests/test_intraday_static.py
+        非目标：不改 base_stars()、不改数据、不改前端报告
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 每条都要有命令与预期输出；没有命令的验收视为无效
+      placeholder: |
+        AC-1 python -m ruff check . --select F821 --no-cache -> 0 error
+        AC-2 python tests/test_intraday_static.py -v -> 4 passed
+        AC-3 新增失败路径测试，且无网络依赖
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: 风险与回滚
+      description: 可能影响哪些行为；如何回滚
+      placeholder: 仅影响盘中展示路径；回滚为 revert 本 PR
+    validations:
+      required: true
+  - type: checkboxes
+    id: gates
+    attributes:
+      label: 门禁确认
+      options:
+        - label: 不涉及数据文件/数据库变更
+          required: true
+        - label: 不涉及信号规则/冻结结论
+          required: true
+        - label: 不需要 Agent 合并或发布
+          required: true
