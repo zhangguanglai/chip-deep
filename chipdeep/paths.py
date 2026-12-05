@@ -13,10 +13,13 @@ v2.9.2 重构前，**35+ 处**代码各自用 `os.path.dirname(__file__)` 推导
 
 用法
 ----
-    from chipdeep.paths import DATA_DIR, RAW_DB, CONFIG_TOML, pool_db
+    from chipdeep.paths import (
+        DATA_DIR, RAW_DB, TECH_DB, MEDICAL_DB, CONFIG_TOML, pool_db,
+    )
 
     con = sqlite3.connect(RAW_DB)
-    con = sqlite3.connect(pool_db('tech'))
+    con = sqlite3.connect(TECH_DB)       # 等价于 pool_db('tech')
+    con = sqlite3.connect(MEDICAL_DB)    # 等价于 pool_db('medical')
 """
 import os
 
@@ -35,3 +38,9 @@ RAW_DB = os.path.join(DATA_DIR, 'raw_data.db')
 def pool_db(pool):
     """池名 → 该池 predictions 数据库路径（'tech' → data/tech.db）。"""
     return os.path.join(DATA_DIR, '%s.db' % pool)
+
+
+# 两个池的 predictions 库路径常量。与 pool_db('tech') / pool_db('medical') 完全等价，
+# 只是让调用方可以显式导入、而不必在每个模块里再写一次池名字符串（TASK-0003）。
+TECH_DB = pool_db('tech')
+MEDICAL_DB = pool_db('medical')
