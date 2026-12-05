@@ -33,7 +33,7 @@
 
 ## TASK-0003 路径权威与兼容入口收敛
 
-- **状态**：submitted（本地提交 `4b6fbc5`，待人类 G6 合并）
+- **状态**：submitted（本地提交 `c765f96`，待人类 G6 合并）
 - **范围**：检查 `chipdeep/paths.py` 之外是否仍有 `os.path.dirname(__file__)` / 相对 `data/`；
   统一 `RAW_DB` / `TECH_DB` / `MEDICAL_DB`；兼容入口只做薄 wrapper。
 - **非目标**：不移动 `data/` 实际文件；不改部署目录。

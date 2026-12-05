@@ -149,7 +149,7 @@ FAILED (errors=1)
 | AC-4 | 通过 | `test_guards.py` Ran 21 — OK；未改该文件，`MAX_ANNOTATED_SILENT` 仍 9 |
 | AC-5 | 通过 | `test_static.py` Ran 13 — OK (skipped=1) |
 | AC-6 | 通过 | `ruff check . --no-cache` → All checks passed! |
-| AC-7 | 通过 | `git diff --stat a802844..4b6fbc5` 仅 4 个允许文件（见 `result.md`） |
+| AC-7 | 通过 | `git diff --stat a802844..c765f96` 仅 4 个允许文件（见 `result.md`） |
 | AC-8 | 通过 | §2.1（仓库根 4 入口 rc=0） |
 | AC-9 | 通过 | 本文件 + `result.md`；`result.md` 含 commit hash、命令、diff 摘要 |
 

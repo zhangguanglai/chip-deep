@@ -10,13 +10,14 @@
 | 项 | 值 |
 |:--|:--|
 | 分支 | `ai/task-0003-path-authority` |
-| 实现提交 | `4b6fbc5` — `feat(paths): add TECH_DB/MEDICAL_DB and cross-cwd regression test` |
+| 实现提交 | `c765f96` — `feat(paths): add TECH_DB/MEDICAL_DB and cross-cwd regression test` |
+| 平台评审提交 | rebase 前 `4b6fbc5` / `e913467`；rebase 后对应 `c765f96` / `fbf49f9` |
 | 证据提交 | 本文件所在提交（backlog 状态 + `.agent/tasks/TASK-0003-path-authority/`） |
 | 基线 | `a802844`（`origin/main` 合并点） |
 
 ## 变更摘要
 
-`git diff --stat a802844..4b6fbc5`：
+`git diff --stat a802844..c765f96`：
 
 ```
  .../tasks/TASK-0003-path-authority/acceptance.md   |  21 +++
@@ -61,7 +62,7 @@
 ## 回滚
 
 ```bash
-git revert 4b6fbc5   # 代码 + 测试
+git revert c765f96   # 代码 + 测试
 # 证据提交可单独 revert（不影响运行时代码）
 ```
 
