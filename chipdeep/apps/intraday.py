@@ -3,10 +3,47 @@ Intraday analysis module: T-1 chips + today OHLCV overlay.
 Depends on: core (for analyze function)
 """
 import tushare as ts, os, datetime, time
+import logging
 import numpy as np
 from chipdeep.engine.core import analyze, analyze_one, VERSION
 from chipdeep.primitives.intraday_signal import intraday_fused_signal
 from chipdeep.storage.provider import get_provider
+
+log = logging.getLogger(__name__)
+
+# 盘中降级的可观测约定（TASK-0004）：
+#   * 每个 except 分支都必须 ① 打一条 warning（含股票代码与异常摘要）
+#     ② 在返回结构里登记降级字段，二者缺一不可；
+#   * 返回结构只**新增** `degraded`（字段名列表，按发生顺序）与
+#     `data_quality`（字段 -> 原因）两个键，不删除、不改写既有字段语义，
+#     也不往 `alerts` 里增删元素（下游可能按位置/数量消费 alerts）。
+DEGRADE_UNAVAILABLE = 'unavailable'   # 数据源异常，字段不可用
+DEGRADE_DEFAULT = 'default'           # 字段不可用，已回退到硬编码默认值
+DEGRADE_STALE = 'stale'               # 字段不可用，沿用 T-1 值
+DEGRADE_EMPTY = 'empty'               # 数据源正常返回但无当日数据（非异常）
+
+
+def _record_degraded(degraded, data_quality, field, reason):
+    """登记一处降级：进入返回结构，让下游与测试能显式判定，而不是猜。"""
+    if field not in degraded:
+        degraded.append(field)
+    data_quality[field] = reason
+
+
+def _apply_degraded(r, degraded, data_quality):
+    """把降级标记合并进返回结构（仅在确有降级时新增键）。"""
+    if degraded:
+        r['degraded'] = list(degraded)
+    if data_quality:
+        r['data_quality'] = dict(data_quality)
+    return r
+
+
+def _log_degraded(field, ts_code, exc):
+    """统一的降级告警：带字段名、股票代码与异常摘要（绝不静默 pass）。"""
+    log.warning('盘中分析降级 field=%s ts_code=%s 原因=%s: %s',
+                field, ts_code, type(exc).__name__, exc)
+
 
 def _sina_realtime(ts_code):
     """Fetch real-time OHLCV from Sina Finance when Tushare data is unavailable (intraday).
@@ -55,17 +92,28 @@ def analyze_intraday(ts_code_input, trade_days=30):
     _today = _dt2.date.today().strftime('%Y%m%d')
     
     # Check if today's cyq_chips is available
+    chips_error = None
     try:
         today_chips = pro.cyq_chips(ts_code=ts_code, trade_date=_today)
         chips_ready = len(today_chips) > 0
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - 数据源不可用降级为 T-1 推演，但必须留痕
         chips_ready = False
-    
+        chips_error = exc
+        _log_degraded('chips', ts_code, exc)
+
+    # 降级登记：鉴权/网络/积分失败（异常）必须与「今日筹码未发布」（空数据）可区分，
+    # 否则会误导成"今日就绪"，进而把 T-1 推演当成全量结果。
+    degraded, data_quality = [], {}
+    if chips_error is not None:
+        _record_degraded(degraded, data_quality, 'chips', DEGRADE_UNAVAILABLE)
+    elif not chips_ready:
+        data_quality['chips'] = DEGRADE_EMPTY
+
     if chips_ready:
         r = analyze_one(ts_code, trade_days)
         r['mode'] = 'full'; r['chip_estimated'] = False
         return r
-    
+
     # === Estimated mode: T-1 analysis + today realtime overlay ===
     df_cal = pro.trade_cal(exchange='SSE', start_date='20260401', end_date=_today)
     td_all = sorted(df_cal[df_cal['is_open']==1]['cal_date'].tolist())
@@ -104,7 +152,7 @@ def analyze_intraday(ts_code_input, trade_days=30):
             r_t1['chip_estimated'] = True; r_t1['chip_quality'] = '今日数据未就绪'
             r_t1['data_date'] = d_yesterday; r_t1['engine_version'] = VERSION
             r_t1['alerts'] = ['⚠️ 今日行情数据尚未就绪,分析基于T-1(' + d_yesterday + ')']
-            return r_t1
+            return _apply_degraded(r_t1, degraded, data_quality)
     else:
         close_today = float(df_today.iloc[0]['close'])
         high_today = float(df_today.iloc[0]['high'])
@@ -117,8 +165,11 @@ def analyze_intraday(ts_code_input, trade_days=30):
         dfb = pro.daily_basic(ts_code=ts_code, start_date=_today, end_date=_today,
                               fields='ts_code,trade_date,turnover_rate')
         if len(dfb) > 0: turnover = float(dfb.iloc[0]['turnover_rate'])
-    except Exception: pass  # noqa: BLE001 - 盘中可选字段（换手率/筹码/资金流）缺失则用默认值
-    
+        else: data_quality['turnover'] = DEGRADE_EMPTY
+    except Exception as exc:  # noqa: BLE001 - 换手率缺失回退默认值，但必须留痕
+        _log_degraded('turnover', ts_code, exc)
+        _record_degraded(degraded, data_quality, 'turnover', DEGRADE_DEFAULT)
+
     # cyq_perf
     wr_today = r_t1.get('wr', 50); w_avg_today = close_today
     try:
@@ -126,8 +177,12 @@ def analyze_intraday(ts_code_input, trade_days=30):
         if len(dfp) > 0:
             wr_today = float(dfp.iloc[0]['winner_rate'])
             w_avg_today = float(dfp.iloc[0]['weight_avg'])
-    except Exception: pass  # noqa: BLE001 - 盘中可选字段（换手率/筹码/资金流）缺失则用默认值
-    
+        else: data_quality['winner_rate'] = DEGRADE_EMPTY
+    except Exception as exc:  # noqa: BLE001 - 胜率/加权均价沿用 T-1，但必须留痕
+        # 该分支同时影响 winner_rate 与 weight_avg（加权均价），统一记为 winner_rate
+        _log_degraded('winner_rate', ts_code, exc)
+        _record_degraded(degraded, data_quality, 'winner_rate', DEGRADE_STALE)
+
     # Moneyflow
     mf_net = 0.0
     try:
@@ -137,7 +192,11 @@ def analyze_intraday(ts_code_input, trade_days=30):
             mf_net = (float(r0.get('buy_elg_amount',0)) + float(r0.get('buy_lg_amount',0))
                       - float(r0.get('sell_elg_amount',0)) - float(r0.get('sell_lg_amount',0)))
             mf_net /= 10000
-    except Exception: pass  # noqa: BLE001 - 盘中可选字段（换手率/筹码/资金流）缺失则用默认值
+        else: data_quality['moneyflow'] = DEGRADE_EMPTY
+    except Exception as exc:  # noqa: BLE001 - 资金流缺失时 mf_net 取 0.0，但必须留痕
+        # 静默取 0.0 会让「价涨但主力净流出」类告警永远不触发，这里必须可观测
+        _log_degraded('moneyflow', ts_code, exc)
+        _record_degraded(degraded, data_quality, 'moneyflow', DEGRADE_DEFAULT)
     
     # Build result
     r = dict(r_t1)
@@ -220,7 +279,9 @@ def analyze_intraday(ts_code_input, trade_days=30):
             r.get('stars', 0), r.get('struct', ''), r.get('struct_short', ''),
             r.get('D1', 0), r.get('D2', 0), r.get('D3', 0), r.get('D7', 0),
         )
-    except Exception:  # noqa: BLE001 - fused_signal 为展示性附加标签
-        pass
-    
-    return r
+    except Exception as exc:  # noqa: BLE001 - 融合标签为展示性附加标签，缺失不阻断但必须留痕
+        # fused_signal 只是展示标签：失败时不写该键（保持原有"缺失"语义），但要登记降级
+        _log_degraded('fused_signal', ts_code, exc)
+        _record_degraded(degraded, data_quality, 'fused_signal', DEGRADE_UNAVAILABLE)
+
+    return _apply_degraded(r, degraded, data_quality)
