@@ -956,8 +956,13 @@ def analyze_one(ts_code_input, trade_days=30, d_today_str=None, _preloaded=None,
         if ts_code.startswith('6'): ts_code += '.SH'
         elif ts_code.startswith(('0','3')): ts_code += '.SZ'
         elif ts_code.startswith('8'): ts_code += '.BJ'
+    # TASK-0009：异常 payload 额外带 error_type / stage，供 run summary 逐条归因。
+    # 除新增这两个诊断键外，计算与返回值保持不变；stage 仅用于区分
+    # "analyze() 本身失败" 与 "analyze() 已返回、后处理阶段失败"。
+    stage = "analyze"
     try:
         r = analyze(ts_code, trade_days, d_today_str, _preloaded, _market_regime, _cgs_strong, _pool_id)
+        stage = "postprocess"
         if isinstance(r, dict):
             r["data_date"] = r.get("data_date", _dt.now().strftime("%Y%m%d"))
             r['data_date'] = r.get("data_date", _dt.now().strftime("%Y%m%d"))
@@ -993,5 +998,6 @@ def analyze_one(ts_code_input, trade_days=30, d_today_str=None, _preloaded=None,
             return r
     except Exception as e:
         log.error("analyze_one 失败 %s: %s: %s", ts_code_input, type(e).__name__, e)
-        return {"ts_code": ts_code_input, "error": str(e), "stars": 0}
+        return {"ts_code": ts_code_input, "error": str(e), "stars": 0,
+                "error_type": type(e).__name__, "stage": stage}
 

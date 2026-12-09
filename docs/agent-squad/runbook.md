@@ -151,6 +151,54 @@ python -m ruff check . --no-cache
 
 预期：9 + 9 项测试通过，ruff 0 error。TASK-0001 证据已落盘。
 
+### 6.3 每日运行与告警（TASK-0009）
+
+生产由容器内 cron 调用 `scripts/daily_run.sh`（转发 `python -m chipdeep.ops.daily`）：
+工作日 16:xx 全池扫描 → 健康检查 → 飞书告警 → 写 `logs/daily_<date>.log`。
+
+**机器可读 run summary（推荐消费方式）**
+
+`run_daily` 新增 `--summary-json PATH`：
+
+```bash
+python -m chipdeep.apps.run_daily --pool all --date 20261204 \
+  --summary-json logs/run_summary_20261204.json
+```
+
+- 单池写**一个 JSON 对象**；`--pool all` 写 `{"tech": {...}, "medical": {...}}`。
+- 关键字段：`schema_version / pool / target_date / generated_at / engine_version /
+  counts{total,written,skipped_zero_star,errors} / errors[{code,type,message,stage}] /
+  regime{value,degraded,reason} / raw{need_daily,need_perf,floor,downloaded,data_missing}`。
+- `status` 归并主状态：`ok / errors / data_missing / regime_degraded / zero_signal`，
+  可据此区分「0★无信号」「分析失败」「数据缺失」「regime 降级」。
+- stdout 人类可读文本**保持兼容**，仅在末尾追加一行 `SUMMARY_JSON: <path>`。
+- 退出码语义不变：`0` = 成功；`2` = 有标的最终失败，或全池写入 0 条（0 信号）。
+  summary 写出失败只记 error 日志，**不会**改变退出码。
+
+**ops/daily 的消费与回退**
+
+`chipdeep.ops.daily` 调用扫描子进程时自动传入 `--summary-json <LOG_DIR>/run_summary_<date>.json`
+（可用环境变量 `CHIPDEEP_SUMMARY_JSON` 覆盖路径；每轮扫描前先删除旧文件）。
+- summary 存在且合法 → 告警计数直接取 `counts`（不再依赖中文 stdout）。
+- 文件缺失或 JSON 损坏 → 打印一条 `warning`，**回退**旧的 stdout 正则解析。
+- `alerts.send_scan_result` / `alerts.send_alert` 返回 `False`（未配置 webhook、
+  网络失败等）→ 写 `error` 日志，告警失败不再静默。
+
+**查看与排查**
+
+```bash
+tail -n 50 logs/daily_$(date +%Y%m%d).log      # 扫描 stdout/stderr + 健康检查
+python -m json.tool logs/run_summary_$(date +%Y%m%d).json | head -40
+```
+
+- `status=zero_signal`：当日无 ≥1★ 信号，属正常空仓日；关注 `regime.degraded`。
+- `status=data_missing`：`raw.need_daily/need_perf` 低于 `raw.floor`，先补数据再重扫
+  （`--rebuild-day` 会连标签一起删，慎用）。
+- `status=errors`：看 `errors[].type/stage/message` 定位是抓数（`analyze`）还是
+  后处理（`postprocess`）失败；`errors[].code` 为具体标的。
+- `status=regime_degraded`：`regime.reason` 说明降级原因（raw 数据不足等）；
+  此时 regime 退化为 0，星级结论需谨慎解读。
+
 ## 7. 故障处理
 
 | 现象 | 可能原因 | 处理 |
