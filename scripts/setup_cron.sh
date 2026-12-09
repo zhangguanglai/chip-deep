@@ -16,7 +16,7 @@ PATH=/usr/local/bin:/usr/bin:/bin
 0 9 * * * root . /etc/chipdeep.env; cd /app && python -m chipdeep.ops.health_check >> /app/logs/health.log 2>&1 || python -m chipdeep.ops.alerts --text "🚨 健康检查异常（09:00 巡检），详见 /app/logs/health.log"
 
 # 每周一 03:00 周度数据质量门禁
-0 3 * * 1 root . /etc/chipdeep.env; cd /app && python verify_data_quality.py > /app/logs/weekly_$(date +\%Y\%m\%d).log 2>&1 || python -m chipdeep.ops.alerts --text "⚠️ 周度数据质量门禁未通过，详见 /app/logs/weekly_*.log"
+0 3 * * 1 root . /etc/chipdeep.env; cd /app && python -m chipdeep.tools.verify_data_quality > /app/logs/weekly_$(date +\%Y\%m\%d).log 2>&1 || python -m chipdeep.ops.alerts --text "⚠️ 周度数据质量门禁未通过，详见 /app/logs/weekly_*.log"
 CRON
 
 chmod 0644 /etc/cron.d/chipdeep
