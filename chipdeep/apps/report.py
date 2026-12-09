@@ -47,11 +47,6 @@ def _get_stats(pool_id, where, params=(), horizon=10, min_n=5):
     return {'n': 0, 'acc': 0, 'avg': 0, 'ok': 0, 'bad': 0}
 
 
-def _get_bt(pool_id, stars_int, horizon=5):
-    """按星级取统计（保留旧签名）。"""
-    return _get_stats(pool_id, "stars=?", (stars_int,), horizon=horizon)
-
-
 def _merge_horizons(pool_id, where, params=(), min_n=5):
     """T+5 与 T+10 合并为报告卡片所需的 dict；两个口径都无样本时返回 None。"""
     b5 = _get_stats(pool_id, where, params, horizon=5, min_n=min_n)
@@ -85,24 +80,19 @@ def format_full_report(r):
 
     name = r.get("name", "?")
     ts_code = r.get("ts_code", "?")
-    price = r.get("price", 0)
     date = r.get("data_date", "?")
     stars_int = r.get("stars", 0)
     stars_str = r.get("stars_str", "?")
     pattern = r.get("D1_pattern", "?")
     intensity = r.get("D1_intensity", 0)
-    confidence = r.get("D1_confidence", "?")
     wr = r.get("wr", 0)
     cgs = r.get("cgs", 0)
     os_val = r.get("os", 0)
-    vol = r.get("vol_ratio", 0)
     regime = r.get("regime_5d", 0)
     
     fused = r.get("fused_signal", "?")
     fused_note = r.get("fused_note", "")
-    d1_5d_pattern = r.get("D1_5d_pattern", "?")
     d1_5d_intensity = r.get("D1_5d_intensity", 0)
-    d1_5d_confidence = r.get("D1_5d_confidence", "?")
     VERSION = r.get("engine_version", "?")
     _src = r.get('_pool_id', 'tech') + '.db'
     _bt = r.get("boost_tag")
@@ -110,9 +100,6 @@ def format_full_report(r):
     _bt_disp = _tag_display(r.get('_pool_id', 'tech'), _bt)
 
     # Chinese labels
-    pat_cn = {"accumulate": "主力建仓", "drive_up": "强势拉升", "distribute": "高位派发",
-              "wash": "浮筹清洗", "swap": "横盘换手", "none": "无信号"}
-    d5_pat_cn = pat_cn.get(d1_5d_pattern, d1_5d_pattern)
     act_cn = {5: "买入", 4: "建仓", 3: "关注", 2: "观察", 1: "参考", 0: "观望"}
     action = act_cn.get(stars_int, "--")
     regime_cn = "牛市" if regime > 0 else ("熊市" if regime < 0 else "中性")
@@ -140,7 +127,6 @@ def format_full_report(r):
     L.append("")
 
     # Card 1: Decision
-    _fresh = r.get('fresh_5', False)
     _fresh_tag = " 🆕新鲜5★" if _fresh else ""
     _os_tag = r.get('os_tag', '')
     _wr_surge = r.get('wr_surge', '')
@@ -171,21 +157,8 @@ def format_full_report(r):
     # Card 2: Key Factors
     L.append("")
     L.append("┌─ 关键因子 (实时:T日 | 历史:T-10→T) " + "─"*12)
-    cgs_sig = "≥10✓成本急升" if cgs >= 10 else ("温和" if cgs >= 3 else "平稳")
     wr_sig = "偏热" if wr >= 60 else ("中性" if wr >= 40 else ("偏冷" if wr >= 20 else "冰点"))
     os_sig = "超买(os>15)" if os_val > 15 else ("超卖(os<-15)" if os_val < -15 else "合理")
-    vol_sig = "放量>1.3x" if vol > 1.3 else ("缩量<0.8x" if vol < 0.8 else "正常")
-    # Short-term vol ratio: today/5d avg (more responsive)
-    vols_list = r.get("_volumes", [])
-    if len(vols_list) >= 6:
-        vol_today = vols_list[-1]
-        vol_5d = sum(vols_list[-6:-1]) / 5
-        vol_short = vol_today / vol_5d if vol_5d > 0 else 0
-        if vol_short > 1.5: vs_tag = "放量" + format(vol_short, ".1f") + "x★"
-        elif vol_short < 0.7: vs_tag = "缩量" + format(vol_short, ".2f") + "x▼"
-        else: vs_tag = "正常"
-    else:
-        vs_tag = ""
     _t5d = r.get('turnover_5d', 0) or 0
     _tag = '低换锁仓' if _t5d < 2 else ('中换' if _t5d < 5 else '高换')
     # CGS stage label
@@ -219,7 +192,6 @@ def format_full_report(r):
     elif cgs >= 10: idx = 3
     elif cgs >= 5: idx = 2
     elif cgs >= 3: idx = 1
-    marker = "★" + "─" * (idx * 6) + "●" + "─" * ((4-idx) * 6) + "★"
     if pattern == "distribute":
         L.append("│ 当前cgs=" + format(cgs,"+.1f") + "% (滞后期) | 以模式信号为准,不参考cgs阶段")
         wr_jump = "(wr骤升注意鉴别死猫跳)" if wr >= 60 else ""
@@ -234,9 +206,9 @@ def format_full_report(r):
         L.append("│ 当前: " + stage_labels.get(idx,"?") + " | cgs=" + format(cgs,"+.1f") + "% | " + stage_actions.get(idx,""))
         # WAC cost position insight
         wac_now = r.get("weight_avg", 0)
+        price_now = r.get("price", 0)
         if wac_now:
-            price_now = r.get("price", 0)
-            if price_now and wac_now:
+            if price_now:
                 dev = (price_now / wac_now - 1) * 100
                 L.append("│ 均成本: " + format(wac_now, ".2f") + " | 现价偏离: " + format(dev, "+.1f") + "%")
                 if dev > 2:
@@ -247,7 +219,7 @@ def format_full_report(r):
                     L.append("│ 成本位置: 现价与均成本接近 → 方向选择期")
         # 三线关系: 价格 vs 均成本 vs 筹码峰
         peak_p = r.get("peak_now_price", 0)
-        if peak_p:
+        if peak_p and wac_now:
             if price_now > peak_p:
                 L.append("│ 三线关系: 价格>筹码峰>均成本 | 突破加速,持仓")
             elif price_now > wac_now:
@@ -266,18 +238,14 @@ def format_full_report(r):
     L.append("")
     L.append("┌─ 回测参考 (预测窗口:T→T+10 / T→T+5) " + "─"*10)
     if stars_int > 0 and b["n"] > 0:
-        if stars_int > 0 and b["n"] > 0:
-            ev5 = b["avg"]  # EV/笔 = 平均收益率
-            r5 = str(b["ratio"]) if b["ratio"] > 0 else "N/A"
-            r10 = str(b["ratio10"]) if b.get("ratio10",0) > 0 else "N/A"
-            kelly10 = round((b.get("acc10",b["acc"])/100 - (1-b.get("acc10",b["acc"])/100)/b.get("ratio10",b["ratio"]))*100, 1) if b.get("ratio10",0) > 0 else 0
-            kelly5 = round((b["acc"]/100 - (1-b["acc"]/100)/b["ratio"])*100, 1) if b["ratio"] > 0 else 0
-            L.append("│ T+10: 胜率 " + str(b.get("acc10",b["acc"])) + "% | EV/笔 " + format(b.get("avg10",b["avg"]),"+.2f") + "% | 盈亏比 " + str(b.get("ratio10",b["ratio"])) + " | Kelly " + format(kelly10,"+.0f") + "%")
-            L.append("│ T+5: 胜率 " + str(b["acc"]) + "% | EV/笔 " + format(ev5,"+.2f") + "% | 盈亏比 " + r5 + " | Kelly " + format(kelly5,"+.0f") + "%")
-            L.append("│      正确时 " + format(b["ok"],"+.2f") + "% | 错误时 " + format(b["bad"],"+.2f") + "%")
-            L.append("│ (基于全池" + str(stars_int) + "★信号 T+5:" + str(b["n"]) + "个 / T+10:" + str(b.get("n10", b["n"])) + "个样本回测)")
-        else:
-            L.append("│ 无信号，无回测数据")
+        ev5 = b["avg"]  # EV/笔 = 平均收益率
+        r5 = str(b["ratio"]) if b["ratio"] > 0 else "N/A"
+        kelly10 = round((b.get("acc10",b["acc"])/100 - (1-b.get("acc10",b["acc"])/100)/b.get("ratio10",b["ratio"]))*100, 1) if b.get("ratio10",0) > 0 else 0
+        kelly5 = round((b["acc"]/100 - (1-b["acc"]/100)/b["ratio"])*100, 1) if b["ratio"] > 0 else 0
+        L.append("│ T+10: 胜率 " + str(b.get("acc10",b["acc"])) + "% | EV/笔 " + format(b.get("avg10",b["avg"]),"+.2f") + "% | 盈亏比 " + str(b.get("ratio10",b["ratio"])) + " | Kelly " + format(kelly10,"+.0f") + "%")
+        L.append("│ T+5: 胜率 " + str(b["acc"]) + "% | EV/笔 " + format(ev5,"+.2f") + "% | 盈亏比 " + r5 + " | Kelly " + format(kelly5,"+.0f") + "%")
+        L.append("│      正确时 " + format(b["ok"],"+.2f") + "% | 错误时 " + format(b["bad"],"+.2f") + "%")
+        L.append("│ (基于全池" + str(stars_int) + "★信号 T+5:" + str(b["n"]) + "个 / T+10:" + str(b.get("n10", b["n"])) + "个样本回测)")
     else:
         L.append("│ 无信号，无回测数据")
     L.append("└" + "─"*50)
@@ -331,7 +299,6 @@ def format_full_report(r):
         # v2.6: tier removed, use fresh_5 for tp adjust
         if r.get('fresh_5'): tp_mult = 1.20
         elif stars_int >= 5: tp_mult = 1.15
-        elif stars_int >= 5: tp_mult = 1.10
         elif stars_int >= 4: tp_mult = 1.12
         else: tp_mult = 1.08
         target = format(wac_now * tp_mult, ".0f")
@@ -352,12 +319,10 @@ def format_full_report(r):
     L.append("┌─ 明日策略 " + "─"*40)
     stars_int = r.get("stars", 0) or 0
     cgs = r.get("cgs", 0) or 0
-    pat = r.get("D1_pattern", "")
     wac_now = r.get("weight_avg", 0)
     price_now = r.get("price", 0)
     has_divergence = r.get("cgs_price_divergence", False)
     fracture = r.get("_peak_fracture", False)
-    wr_val = r.get("wr", 0) or 0
     wr_d3 = r.get("wr_delta_3d", 0) or 0
     regime = r.get("regime_5d", 0) or 0
     
@@ -372,13 +337,7 @@ def format_full_report(r):
     elif stars_int >= 4 and cgs >= 10 and not has_divergence and not fracture:
         core = "结构健康,持有观察"; scenario = "持有"
     elif stars_int >= 4 and cgs >= 10 and (has_divergence or fracture):
-        core = "结构尚可但出现预警信号,谨慎"
-        scenario = "减仓"
         core = "成本加速中,关注升级"
-        scenario = "轻仓"
-    elif stars_int >= 5:
-        core = "持有观察"
-        scenario = "观望"
         scenario = "轻仓"
     elif ct and cgs >= 5:
         core = "底部回升中,等待确认"
@@ -447,7 +406,6 @@ def format_full_report(r):
         L.append("│ 场景C(大盘续跌): 轻度熊市,观察均成本支撑是否有效")
     
     # Intraday checkpoints
-    _next_day = "次日"
     L.append(f"│ 观盘: 09:25看开盘 vs {format(wac_now,'.0f')}(均成本) | 14:00跑盘中分析看🚩 | 14:30做最终决策")
     L.append("└" + "─"*50)
     L.append("")
