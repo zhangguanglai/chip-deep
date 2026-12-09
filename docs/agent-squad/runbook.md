@@ -189,3 +189,50 @@ python -m ruff check . --no-cache
 2. DSH 镜像 tag/digest 与 `@deepseek-ai/dsh@0.1.1-rc.2` 的兼容性。
 3. GitHub MCP 在 DSH 下的工具调用/大文件行为。
 4. 长任务（>1 小时测试/构建）的 DSH session 恢复与输出预算。
+
+## 11. 健康检查与数据时效哨兵（TASK-0008）
+
+`chipdeep/ops/health_check.py` 是数据管道的只读体检入口。每日 09:00 cron 与人工排障
+都跑它；**任何检查非 ok 都会让退出码为 1**，`daily.py` 会据此发飞书 critical 告警。
+
+```bash
+python -m chipdeep.ops.health_check                # 人类可读
+python -m chipdeep.ops.health_check --json         # 单行 JSON（告警/看板消费）
+python -m chipdeep.ops.health_check --post-deploy  # 部署后轻量检查（见下方差异）
+python -m chipdeep.ops.health_check --date 20261120
+```
+
+### 11.1 四类时效哨兵（本轮新增）
+
+既有检查只比对**库内日期**（如 `raw_daily` 最新日 vs `raw_cal` 最近交易日），
+整条管道停摆时两个日期会一起停、仍然自洽。新增检查改用**墙钟**做基准：
+
+| 检查 name | 判据 | 阈值 | 含义 / 处置 |
+|:--|:--|:--|:--|
+| `calendar_freshness` | `raw_cal` 最新交易日 vs 墙钟期望日（周末回退最近周五） | 落后 >7 天 crit；3–7 天 warn | 日历不再同步＝整条管道可能已停；查 cron / 数据源凭据 / 网络 |
+| `signal_freshness` | 两池 `predictions` 最新 `T_day` 落后 raw 层最近交易日 | 落后 >1 个交易日 crit | 扫描没跑或写库失败；看当日扫描日志、`tech_scan/medical_scan` |
+| `label_coverage` | 可打标行（T+10 已到期，排除 `data_flag` 污染行）中已填 `correct10` 的比例 | <95% warn；<80% crit | 标签刷新中断；跑 `python -m chipdeep.tools.rebuild_labels` 补齐 |
+| `backup_age` | 最新 `backups/YYYYMMDD_HHMMSS` 目录年龄 | >48h warn；>7d crit；目录/备份缺失 warn | 02:00 备份漏跑或保留策略已清空；查 `scripts/setup_cron.sh` 与备份日志 |
+
+阈值集中定义在 `chipdeep/ops/health_check.py` 模块顶部（`CAL_*` / `SIGNAL_*` /
+`LABEL_*` / `BACKUP_*` 常量），改阈值只改常量并同步本节。
+
+### 11.2 `--json` 契约
+
+stdout **只有一行**合法 JSON，字段固定为：
+
+```json
+{"checks": [{"name": "calendar_freshness", "status": "crit", "detail": "..."}],
+ "healthy": false, "target_date": "20261206", "generated_at": "2026-12-06T09:00:00"}
+```
+
+- `status` ∈ `ok / warn / crit`；`healthy` 等价于全部 `ok`；退出码与之一致（0/1）。
+- `target_date` 是**扫描目标日**，与 `generated_at`（墙钟）不是同一概念，排障时别混用。
+- 无 `data/` 的环境不崩溃：缺库的检查给可解释的 warn/crit，退出码 1；测试不依赖真实数据。
+
+### 11.3 `--post-deploy` 的差异（红线）
+
+`--post-deploy` 被 `scripts/deploy.sh`（失败即回滚）、`docker-compose.yml`（6h
+healthcheck）与 CI 调用，语义是"只确认库可打开、不要求当日已扫描"。
+**四类时效哨兵在 `--post-deploy` 下完全不执行**，否则数据停更会让部署回滚、容器
+变 unhealthy，等于改变既有行为。部署流程排障请改用完整模式与本节表格。
