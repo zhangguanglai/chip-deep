@@ -284,3 +284,54 @@ stdout **只有一行**合法 JSON，字段固定为：
 healthcheck）与 CI 调用，语义是"只确认库可打开、不要求当日已扫描"。
 **四类时效哨兵在 `--post-deploy` 下完全不执行**，否则数据停更会让部署回滚、容器
 变 unhealthy，等于改变既有行为。部署流程排障请改用完整模式与本节表格。
+4. 长任务（>1 小时测试/构建）的 DSH session 恢复与输出预算。
+
+## 12. 数据质量门禁（周度）
+
+周度门禁由容器内 cron 触发（`scripts/setup_cron.sh` 写入 `/etc/cron.d/chipdeep`）：
+
+| 项 | 值 |
+|:--|:--|
+| 调度 | 每周一 03:00（`0 3 * * 1`） |
+| 命令 | `cd /app && python -m chipdeep.tools.verify_data_quality` |
+| 日志 | `/app/logs/weekly_YYYYMMDD.log`；未通过时 `chipdeep.ops.alerts` 发飞书告警 |
+| 退出码 | `0` = 无 FAIL（允许 WARN）；`1` = 存在 FAIL |
+
+> 历史坑：旧 cron 直接跑裸 `python verify_data_quality.py`，依赖仓库根目录的兼容
+> wrapper 与 `cwd`/`sys.path` 技巧。TASK-0007 起统一走 `-m` 模块入口，包导入不再
+> 依赖 wrapper 是否在 `sys.path` 上。
+
+### 12.1 手动执行
+
+```bash
+cd /app
+python -m chipdeep.tools.verify_data_quality            # 人类可读（默认）
+python -m chipdeep.tools.verify_data_quality --quiet    # 仅总结行
+python -m chipdeep.tools.verify_data_quality --json     # 单行 JSON（告警/看板）
+```
+
+`--json` 的 stdout **只有一行**合法 JSON（不再混入人类文本），字段：
+
+```json
+{"generated_at": "2026-12-09T04:00:00", "pass": 0, "warn": 0, "fail": 0,
+ "checks": [{"level": "PASS", "section": "[1] 覆盖度", "message": "..."}],
+ "exit_code": 0}
+```
+
+- `checks[]` 每项固定含 `level`（`PASS`/`WARN`/`FAIL`）、`section`、`message`；
+- `exit_code` 与进程真实退出码一致（存在 FAIL → `1`）；
+- 人类文本模式（默认与 `--quiet`）输出格式保持不变，已有日志解析脚本无需改动。
+
+### 12.2 本地验收（离线，不读 `data/`、不联网）
+
+```bash
+python tests/test_data_quality_tool.py -v
+```
+
+测试用临时 sqlite fixture + monkeypatch 模块级 `RAW_DB` / `pool_db`，构造
+“覆盖缺口 → FAIL（退出码 1）”与“全 PASS（退出码 0）”两种场景，并断言 `--json`
+契约与人类文本模式不变。
+
+检查口径（覆盖度/完整性/一致性/数值健康/血缘/schema/时效/标签覆盖/覆盖瀑布）以
+`chipdeep/tools/verify_data_quality.py` 模块 docstring 为准；**不得**为让门禁变绿而
+改阈值、删检查或用 `--quiet` 掩盖 FAIL。

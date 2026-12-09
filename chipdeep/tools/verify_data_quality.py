@@ -3,10 +3,11 @@
 把一次性数据审计固化为可重复运行的检查，供 chip-daily 流程日常调用。
 
 用法:
-    python verify_data_quality.py                  # 两池全检
-    python verify_data_quality.py --pool tech
-    python verify_data_quality.py --sample 50      # 血缘抽查笔数
-    python verify_data_quality.py --quiet          # 仅输出总结行
+    python -m chipdeep.tools.verify_data_quality                  # 两池全检
+    python -m chipdeep.tools.verify_data_quality --pool tech
+    python -m chipdeep.tools.verify_data_quality --sample 50      # 血缘抽查笔数
+    python -m chipdeep.tools.verify_data_quality --quiet          # 仅输出总结行
+    python -m chipdeep.tools.verify_data_quality --json           # 单行 JSON
 
 退出码:
     0 = 全部通过或仅有 WARN
@@ -25,6 +26,7 @@
     [10] 覆盖瀑布 逐标的覆盖率是否在某天塌陷（<50% 判 FAIL）—— 抓"日期级看似完整"
 """
 import argparse
+import json
 import os
 import random
 import sqlite3
@@ -264,13 +266,22 @@ def main():
     ap.add_argument('--pool', default='all', choices=['tech', 'medical', 'all'])
     ap.add_argument('--sample', type=int, default=20, help='血缘抽查笔数')
     ap.add_argument('--quiet', action='store_true')
+    ap.add_argument('--json', action='store_true',
+                    help='单行 JSON 输出（机器可读；人类文本模式不变）')
     args = ap.parse_args()
 
     ensure_stdout_utf8()
 
+    # 同一进程内重复调用 main()（测试 / 嵌入调用）不得继承上一次的结果：
+    # 否则上一轮的 FAIL 会污染本轮的 PASS 判定与 --json 计数。
+    del results[:]
+
     t0 = time.time()
-    print('=== chip-deep 数据质量门禁 v3.0 ===')
-    print('时间: %s' % time.strftime('%Y-%m-%d %H:%M:%S'))
+    # --json 时 stdout 只允许一行 JSON，因此抑制所有人类文本（含池标题）。
+    quiet = args.quiet or args.json
+    if not args.json:
+        print('=== chip-deep 数据质量门禁 v3.0 ===')
+        print('时间: %s' % time.strftime('%Y-%m-%d %H:%M:%S'))
 
     raw = sqlite3.connect(RAW_DB)
     cal_all = [x[0] for x in raw.execute('SELECT cal_date FROM raw_cal WHERE is_open=1 ORDER BY cal_date')]
@@ -287,7 +298,7 @@ def main():
         db = sqlite3.connect(pool_db(p))
         d0 = db.execute('SELECT MIN(T_day), MAX(T_day) FROM predictions').fetchone()
         cal = [d for d in cal_all if d0[0] <= d <= d0[1]] if d0[0] else cal_all
-        schemas[p] = check_pool(p, raw, cal, args.sample, args.quiet)
+        schemas[p] = check_pool(p, raw, cal, args.sample, quiet)
         check_schema_drift('%s.db' % p, db, 'predictions')
         check_label_coverage('%s.db' % p, db, raw)
         db.close()
@@ -303,19 +314,37 @@ def main():
 
     raw.close()
 
+    fails = [r for r in results if r[0] == 'FAIL']
+    warns = [r for r in results if r[0] == 'WARN']
+    pass_n = len([r for r in results if r[0] == 'PASS'])
+    exit_code = 1 if fails else 0
+
+    if args.json:
+        payload = {
+            'generated_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
+            'pass': pass_n,
+            'warn': len(warns),
+            'fail': len(fails),
+            'checks': [
+                {'level': lv, 'section': sec, 'message': msg}
+                for lv, sec, msg in results
+            ],
+            'exit_code': exit_code,
+        }
+        print(json.dumps(payload, ensure_ascii=False))
+        return exit_code
+
     if not args.quiet:
         print('\n=== 检查明细 ===')
         for lv, sec, msg in results:
             print('  [%-4s] %s %s' % (lv, sec, msg))
 
-    fails = [r for r in results if r[0] == 'FAIL']
-    warns = [r for r in results if r[0] == 'WARN']
     print('\n=== 总结 ===')
     print('  PASS=%d  WARN=%d  FAIL=%d  (%.1fs)' % (
-        len([r for r in results if r[0] == 'PASS']), len(warns), len(fails), time.time() - t0))
+        pass_n, len(warns), len(fails), time.time() - t0))
     for lv, sec, msg in fails:
         print('  !! %s %s' % (sec, msg))
-    return 1 if fails else 0
+    return exit_code
 
 if __name__ == '__main__':
     sys.exit(main())
