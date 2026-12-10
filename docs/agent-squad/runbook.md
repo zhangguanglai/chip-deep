@@ -214,10 +214,56 @@ python -m json.tool logs/run_summary_$(date +%Y%m%d).json | head -40
 
 ## 8. 回滚
 
+### 8.1 回滚处置（生产）
+
 - 平台：`agt delete team chipdeep-squad` → 删除 Worker → 保留 Manager；
   或直接回退 AgentTeams 版本并恢复 Docker 卷。
 - 仓库：关闭 Draft PR，删除 `ai/**` 分支；`main` 不受影响。
-- 生产：不自动回滚；按 `scripts/deploy.sh` 的上一镜像 tag 由人类执行。
+- 生产：`scripts/deploy.sh` 在构建前把**当前运行的旧镜像**显式打 tag
+  `chipdeep:prev-<UTC>`（旧镜像 ID 是 `sha256:...` 时为 digest 引用，不依赖浮动的
+  `chipdeep:latest`）；部署失败时脚本**自动回滚**：
+  `docker tag chipdeep:prev-<UTC> chipdeep:latest` →
+  `docker compose up -d --force-recreate chipdeep` → **再次**执行
+  `health_check --post-deploy` 确认恢复。
+  - 退出码：`0` 成功 / 幂等 no-op，`1` 部署失败但已回滚，`2` 参数错误，
+    `3` 部署锁等待超时，`4` 回滚失败（需人工介入）。
+  - 退出码 `4`：说明无可回滚的旧镜像引用、旧镜像替换失败或回滚后仍不健康，
+    按 `docs/devops/ops_runbook.md` 的「部署失败」章节人工处置；已打 tag 的旧镜像
+    用 `docker images --filter=reference='chipdeep:prev-*'` 找回。
+  - 互斥：脚本用 `flock` 持锁（默认 `/var/lock/chipdeep-deploy.lock`，可用
+    `DEPLOY_LOCK_FILE` 覆盖），并发部署的第二个进程等待超时后以退出码 `3` 失败；
+    锁文件所在目录必须对部署用户可写。
+  - 脚本支持 `bash scripts/deploy.sh --dry-run` 只打印计划（不调用任何
+    `git`/`docker`/`health_check`、不取锁），用于人工预检与演练。
+
+### 8.2 回滚演练（测试 VM，人工执行；本任务不执行）
+
+> 演练只允许在**测试 VM**上做。Agent 不 SSH、不启停任何生产容器、不触发
+> `.github/workflows/cd.yml`。本节只定义步骤，**TASK-0005 未执行演练**。
+
+1. **确认上一版镜像引用**：在测试 VM 执行
+   `docker images --filter=reference='chipdeep:prev-*'`，或从部署日志中取
+   `previous image ... tagged as chipdeep:prev-<UTC>`；没有 `prev-` tag 时使用
+   部署前记录的镜像 ID（`sha256:...`）。
+2. **用上一版镜像启动**：
+   ```bash
+   docker tag chipdeep:prev-<UTC> chipdeep:latest
+   docker compose up -d --force-recreate chipdeep
+   ```
+   必须带 `--force-recreate`：`docker-compose.yml` 未变时 `up -d` 不会替换容器。
+3. **健康检查**：
+   ```bash
+   docker compose exec -T chipdeep python -m chipdeep.ops.health_check --post-deploy
+   echo "exit=$?"
+   ```
+   期望退出码 `0`；非 0 视为演练失败，保留现场并停止后续步骤。
+4. **记录证据**：日期、操作人、旧镜像引用（tag 或 `sha256:...`）、
+   `docker compose ps` 输出、健康检查 stdout 原文与耗时，写入演练记录。
+5. **恢复新版本**：`bash scripts/deploy.sh`（或先 `docker tag <新镜像引用>
+   chipdeep:latest` 再 `docker compose up -d --force-recreate chipdeep`），
+   随后再执行一次 `health_check --post-deploy` 确认退出码 `0`。
+6. **回填**：把演练结论（通过/失败 + 证据路径）写回本节或对应 issue 评论；
+   失败需人工介入，不得由 Agent 在生产补做。
 
 ## 9. 安全清单
 
